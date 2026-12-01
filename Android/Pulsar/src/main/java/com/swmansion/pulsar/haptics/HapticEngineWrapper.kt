@@ -54,7 +54,7 @@ class HapticEngineWrapper internal constructor(
     }
 
     /** Plays [vendorPatternJson] on the OS vendor engine, or [fallback] when there is none or it fails. */
-    fun playPattern(vendorPatternJson: String?, fallback: VibrationEffect?) {
+    internal fun playPattern(vendorPatternJson: String?, fallback: VibrationEffect?) {
         if (!canVibrate()) {
             return
         }
@@ -76,7 +76,7 @@ class HapticEngineWrapper internal constructor(
         }
     }
 
-    fun usesVendorHaptics(): Boolean =
+    internal fun usesVendorHaptics(): Boolean =
         simulatedMode == CompatibilityMode.ADVANCED_SUPPORT &&
             getRealCompatibilityMode() == CompatibilityMode.LIMITED_SUPPORT &&
             vendorHaptics != null

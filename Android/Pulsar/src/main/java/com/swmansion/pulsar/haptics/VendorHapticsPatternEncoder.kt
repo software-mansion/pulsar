@@ -13,7 +13,7 @@ import kotlinx.serialization.json.putJsonObject
 import kotlin.math.roundToInt
 
 /** Encodes a Pulsar pattern as JSON for the haptics engine some Android builds ship in the OS. */
-object VendorHapticsPatternEncoder {
+internal object VendorHapticsPatternEncoder {
     const val MAX_CURVE_POINTS = 16
     const val MIN_CURVE_POINTS = 4
     const val MAX_EVENTS_PER_BLOCK = 16
@@ -119,7 +119,7 @@ object VendorHapticsPatternEncoder {
         val curve = points.map {
             CurvePoint(
                 time = it.time - start,
-                intensity = (it.amplitude.coerceIn(0f, 1f) * 100).roundToInt() / 100f,
+                intensity = toPercent(it.amplitude) / 100f,
                 frequencyOffset = (toPercent(it.frequency) - baseFrequency).coerceIn(-100, 100),
             )
         }
