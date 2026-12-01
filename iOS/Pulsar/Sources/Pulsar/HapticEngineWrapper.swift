@@ -20,9 +20,18 @@ public final class HapticEngineWrapper: @unchecked Sendable {
   // `CHHapticEngine()` and `start()` can block for seconds (e.g. when the haptic
   // server is slow to answer), so they run on this queue instead of the main thread.
   private let engineQueue = DispatchQueue(label: "com.swmansion.pulsar.engine", qos: .userInitiated)
-  // The start in flight, if any. Cleared on stop, so that a start which finishes
+  // The start in flight, if any. Cleared on shutdown, so that a start which finishes
   // afterwards is discarded.
   private var pendingStart: PendingEngineStart?
+  // Set by a stop while starting: the engine is kept, but stopped once the start finishes,
+  // unless haptics are requested again before that.
+  private var isPendingStartCancelled = false
+  // Devices that fail to create an engine tend to fail every time, so a failed creation is
+  // retried only after something changes: activation, an engine reset or re-enabling haptics.
+  private var startFailed = false
+  // Bumped whenever audio resources registered earlier stop being valid (a new engine or a reset).
+  private(set) var engineGeneration = 0
+  private var installedEngineID = 0
 
   public init() {}
 
@@ -45,9 +54,8 @@ public extension HapticEngineWrapper {
       stopHaptics()
     } else {
       bootstrapAppLifecycleTrackingIfNeeded()
-      if canPlayHaptics() && !initialized {
-        startEngine()
-      }
+      startFailed = false
+      startEngine()
     }
   }
 
@@ -55,12 +63,13 @@ public extension HapticEngineWrapper {
     clearPlayerState(stopPlayers: true)
     engine?.stop()
     initialized = false
-    pendingStart = nil
+    isPendingStartCancelled = true
   }
 
   func shutDownEngine() {
     stopHaptics()
     engine = nil
+    pendingStart = nil
   }
 
   func createPlayer(pattern: CHHapticPattern?) -> Int? {
@@ -76,13 +85,13 @@ public extension HapticEngineWrapper {
     return registerPlayer(player)
   }
 
+  /// Returns `nil` without waiting while the engine is still starting.
+  /// The id is valid only while `engineGeneration` stays the same.
   func registerAudioResource(url: URL) -> CHHapticAudioResourceID? {
     bootstrapAppLifecycleTrackingIfNeeded()
     guard canPlayHaptics() else { return nil }
 
     startEngine()
-    // A pattern with sound is built once, so wait for the engine rather than drop the sound.
-    waitForPendingStart()
     do {
       return try runningEngine?.registerAudioResource(url, options: [:])
     } catch {
@@ -158,6 +167,12 @@ extension HapticEngineWrapper {
     initialized
   }
 
+  /// Starts the engine in the background unless it is running or starting already.
+  func prepareEngine() {
+    bootstrapAppLifecycleTrackingIfNeeded()
+    startEngine()
+  }
+
   func canPlayHaptics() -> Bool {
     isHapticsEnabled && isAppActive() && isHapticsSupported()
   }
@@ -215,7 +230,8 @@ private extension HapticEngineWrapper {
 
   @objc func appDidBecomeActive() {
     updatePlaybackAvailability(for: .active)
-    engine = nil
+    // Restart the existing engine: creating a new one can block for seconds.
+    startFailed = false
     startEngine()
   }
 
@@ -238,33 +254,27 @@ private extension HapticEngineWrapper {
   }
 
   func startEngine() {
-    guard !initialized, pendingStart == nil, canPlayHaptics() else { return }
+    guard !initialized, !startFailed, canPlayHaptics() else { return }
+    isPendingStartCancelled = false
+    guard pendingStart == nil else { return }
 
     let start = PendingEngineStart(engine: engine)
     pendingStart = start
     engineQueue.async { [weak self] in
       start.run()
       DispatchQueue.main.async { [weak self] in
-        self?.finishStartingEngine(start)
+        guard let self else {
+          start.stopStartedEngine()
+          return
+        }
+        self.finishStartingEngine(start)
       }
     }
   }
 
-  func waitForPendingStart() {
-    guard let start = pendingStart else { return }
-    engineQueue.sync {}
-    finishStartingEngine(start)
-  }
-
   func finishStartingEngine(_ start: PendingEngineStart) {
-    guard !start.isFinished, let result = start.result else { return }
-    start.isFinished = true
-
-    guard start === pendingStart else {
-      // Stopped while starting. Stop the engine again, unless a newer start is reusing it.
-      if case .success(let started) = result, started !== engine || pendingStart == nil {
-        started.stop()
-      }
+    guard start === pendingStart, let result = start.result else {
+      start.stopStartedEngine()
       return
     }
 
@@ -273,12 +283,23 @@ private extension HapticEngineWrapper {
     case .success(let started):
       if started !== engine {
         engine = started
+        engineGeneration += 1
         setupEngineHandlers()
       }
-      initialized = true
+      if isPendingStartCancelled {
+        started.stop()
+      } else {
+        initialized = true
+      }
     case .failure(let error):
       print("Error starting engine: \(error.localizedDescription)")
       engine = nil
+      if start.createsEngine {
+        startFailed = true
+      } else if !isPendingStartCancelled {
+        // The system may have destroyed the engine that failed to restart, so try a new one.
+        startEngine()
+      }
     }
   }
 
@@ -311,22 +332,35 @@ private extension HapticEngineWrapper {
     // `Haptics.mm`). Capturing `self` into the GCD closure is allowed under
     // Swift 6 because the class is `@unchecked Sendable`; no actor hop is
     // needed because the stored properties touched here are non-isolated.
+    //
+    // Handlers of an engine that has since been dropped or replaced are ignored.
+    installedEngineID += 1
+    let engineID = installedEngineID
+
     engine?.stoppedHandler = { [weak self] _ in
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
+        guard let self, self.isInstalledEngine(engineID) else { return }
         self.initialized = false
         self.clearPlayerState(stopPlayers: false)
       }
     }
 
+    // After a reset, players and audio resources are gone, but the engine itself
+    // can be started again, which avoids creating a new one.
     engine?.resetHandler = { [weak self] in
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
+        guard let self, self.isInstalledEngine(engineID) else { return }
         self.initialized = false
         self.clearPlayerState(stopPlayers: false)
-        self.engine = nil
+        self.engineGeneration += 1
+        self.startFailed = false
+        self.startEngine()
       }
     }
+  }
+
+  func isInstalledEngine(_ engineID: Int) -> Bool {
+    engine != nil && installedEngineID == engineID
   }
 }
 
@@ -438,12 +472,14 @@ private extension HapticEngineWrapper {
 }
 
 /// Creates (if needed) and starts an engine on `engineQueue`. `result` is written
-/// there and read on main only after the queue has run `run()`; `isFinished` is
-/// only used on main.
+/// there and read on main only from the block dispatched after `run()` returns.
 private final class PendingEngineStart: @unchecked Sendable {
   private let engine: CHHapticEngine?
   private(set) var result: Result<CHHapticEngine, Error>?
-  var isFinished = false
+
+  var createsEngine: Bool {
+    engine == nil
+  }
 
   init(engine: CHHapticEngine?) {
     self.engine = engine
@@ -454,6 +490,12 @@ private final class PendingEngineStart: @unchecked Sendable {
       let engine = try self.engine ?? CHHapticEngine()
       try engine.start()
       return engine
+    }
+  }
+
+  func stopStartedEngine() {
+    if case .success(let engine) = result {
+      engine.stop()
     }
   }
 }
