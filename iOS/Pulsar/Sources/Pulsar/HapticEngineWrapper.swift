@@ -31,6 +31,9 @@ public final class HapticEngineWrapper: @unchecked Sendable {
   private var startFailed = false
   // Bumped whenever audio resources registered earlier stop being valid (a new engine or a reset).
   private(set) var engineGeneration = 0
+  // Hardware support can't change while the app runs, so CoreHaptics is asked once rather
+  // than on every haptic, from the main thread.
+  private lazy var supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
   private var installedEngineID = 0
 
   public init() {}
@@ -182,7 +185,7 @@ extension HapticEngineWrapper {
   }
 
   func isHapticsSupported() -> Bool {
-    CHHapticEngine.capabilitiesForHardware().supportsHaptics
+    supportsHaptics
   }
 }
 

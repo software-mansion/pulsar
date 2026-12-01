@@ -25,6 +25,7 @@ final class HapticMockRecorder {
     /// `CHHapticEngine()` / `start()` calls made on the main thread.
     var engineCallsOnMainThread = 0
     var engineStops = 0
+    var hardwareSupportQueries = 0
     var registeredAudioURLs: [URL] = []
     var unregisteredAudioResources: [CHHapticAudioResourceID] = []
     /// How long `start()` takes, to stand in for a slow haptic server.
@@ -46,6 +47,7 @@ final class HapticMockRecorder {
         sentParameters.removeAll()
         engineCallsOnMainThread = 0
         engineStops = 0
+        hardwareSupportQueries = 0
         registeredAudioURLs.removeAll()
         unregisteredAudioResources.removeAll()
         startDelay = 0
@@ -112,7 +114,10 @@ enum CoreHapticsMock {
         // capabilitiesForHardware().supportsHaptics -> true
         let cap = CHHapticEngine.capabilitiesForHardware() as AnyObject
         if let capCls: AnyClass = object_getClass(cap) {
-            let supports: @convention(block) (AnyObject) -> Bool = { _ in true }
+            let supports: @convention(block) (AnyObject) -> Bool = { _ in
+                HapticMockRecorder.shared.hardwareSupportQueries += 1
+                return true
+            }
             swizzle(capCls, NSSelectorFromString("supportsHaptics"), supports)
         }
 

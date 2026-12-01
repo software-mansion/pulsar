@@ -199,6 +199,23 @@ struct CoreHapticsMockTests {
         #expect(recorder.engineStops == 0)
     }
 
+    @Test func hardwareSupportIsQueriedOncePerWrapper() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = await activeEngine(resetAfterWarmup: false)
+        for _ in 0..<10 {
+            let pattern = makePattern()
+            if let id = engine.createPlayer(pattern: pattern) {
+                engine.playPlayer(id: id, pattern: pattern)
+            }
+        }
+        RealtimeComposer(engine: engine).playDiscrete()
+
+        #expect(recorder.hardwareSupportQueries == 1)
+    }
+
     @Test func registeringASoundNeverWaitsForTheEngineToStart() async {
         CoreHapticsMock.install()
         defer { CoreHapticsMock.uninstall() }
