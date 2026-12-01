@@ -38,7 +38,7 @@ class PatternComposer(
         releaseSound()
         val seekedPattern = PatternSeek.patternFrom(hapticsData, fromMs)
         vendorHapticsPattern = if (engine.usesVendorHaptics()) VendorHapticsPatternEncoder.encode(seekedPattern) else null
-        if (vendorHapticsPattern == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             vibrationEffect = try {
                 engine.getHapticBuilder().createVibrationEffect(seekedPattern)
             } catch (_: IllegalArgumentException) {
@@ -89,12 +89,7 @@ class PatternComposer(
     }
 
     private fun playHaptics() {
-        val pattern = vendorHapticsPattern
-        if (pattern != null) {
-            engine.playVendorHaptics(pattern)
-        } else {
-            vibrationEffect?.let { engine.vibrate(it) }
-        }
+        engine.playPattern(vendorHapticsPattern, vibrationEffect)
     }
 
     fun playAudioOnly() {

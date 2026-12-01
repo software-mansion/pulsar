@@ -11,7 +11,11 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.swmansion.pulsar.types.CompatibilityMode
 
-class HapticEngineWrapper(private val context: Context) {
+class HapticEngineWrapper internal constructor(
+    private val context: Context,
+    vendorHapticsProvider: () -> VendorHaptics?,
+) {
+    constructor(context: Context) : this(context, VendorHapticsPlayer::createIfAvailable)
 
     private val vibrationService = context.getSystemService(Vibrator::class.java)
     private val hasVibrationPermission: Boolean by lazy {
@@ -22,7 +26,8 @@ class HapticEngineWrapper(private val context: Context) {
     private var isHapticsEnabled = true
 
     private val hapticBuilder = HapticBuilder(this)
-    private val vendorHapticsPlayer: VendorHapticsPlayer? by lazy { VendorHapticsPlayer.createIfAvailable() }
+    private val vendorHapticsLazy = lazy(vendorHapticsProvider)
+    private val vendorHaptics: VendorHaptics? by vendorHapticsLazy
     private var simulatedMode = CompatibilityMode.ADVANCED_SUPPORT
 
     init {
@@ -43,9 +48,23 @@ class HapticEngineWrapper(private val context: Context) {
     }
 
     fun vibrate(vibrationEffect: VibrationEffect) {
+        if (canVibrate()) {
+            vibrateUnchecked(vibrationEffect)
+        }
+    }
+
+    /** Plays [vendorPatternJson] on the OS vendor engine, or [fallback] when there is none or it fails. */
+    fun playPattern(vendorPatternJson: String?, fallback: VibrationEffect?) {
         if (!canVibrate()) {
             return
         }
+        if (vendorPatternJson != null && vendorHaptics?.play(vendorPatternJson) == true) {
+            return
+        }
+        fallback?.let { vibrateUnchecked(it) }
+    }
+
+    private fun vibrateUnchecked(vibrationEffect: VibrationEffect) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 vibrationService.vibrate(vibrationEffect)
@@ -58,13 +77,9 @@ class HapticEngineWrapper(private val context: Context) {
     }
 
     fun usesVendorHaptics(): Boolean =
-        simulatedMode == CompatibilityMode.ADVANCED_SUPPORT && vendorHapticsPlayer != null
-
-    fun playVendorHaptics(patternJson: String) {
-        if (canVibrate()) {
-            vendorHapticsPlayer?.play(patternJson)
-        }
-    }
+        simulatedMode == CompatibilityMode.ADVANCED_SUPPORT &&
+            getRealCompatibilityMode() == CompatibilityMode.LIMITED_SUPPORT &&
+            vendorHaptics != null
 
     private fun canVibrate(): Boolean {
         if (!isHapticsEnabled) {
@@ -87,10 +102,12 @@ class HapticEngineWrapper(private val context: Context) {
     }
 
     fun stop() {
+        if (vendorHapticsLazy.isInitialized()) {
+            vendorHaptics?.stop()
+        }
         if (!initialized) {
             return
         }
-        vendorHapticsPlayer?.stop()
         vibrator?.cancel()
     }
 
