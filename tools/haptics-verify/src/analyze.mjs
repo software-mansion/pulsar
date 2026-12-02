@@ -1,5 +1,5 @@
 import { expectedEnvelope, patternDurationMs } from './expected.mjs';
-import { STEP_MS, pearson, percentile, resample, vibrationLevel } from './signal.mjs';
+import { STEP_MS, pearson, percentile, resample, responseWeightedLevel, vibrationLevel } from './signal.mjs';
 
 // Weak Android actuators (ERMs) spin up much more slowly than an iPhone's Taptic Engine.
 const MAX_LATENCY_MS = { ios: 150, android: 250 };
@@ -8,7 +8,8 @@ const MIN_MISSING_TAIL_MS = 150;
 const DETECTABLE_RESPONSE = 0.35;
 const MATCH_CORRELATION = 0.4;
 const MATCH_COVERAGE = 0.6;
-const NULL_TRIALS = 60;
+const NULL_TRIALS = 100;
+const REALTIME_SESSION_GAP_S = 1;
 const MAX_P_DETECTED = 0.05;
 
 const CONTROL_PATTERN = { amplitude: [[0, 1], [1000, 1]], frequency: [], discrete: [] };
@@ -18,35 +19,92 @@ export function analyzeCapture(capture) {
   const maxLatencyMs = MAX_LATENCY_MS[capture.header.platform] ?? MAX_LATENCY_MS.ios;
   const plays = collectPlays(capture.events);
   const realPlays = plays.filter((p) => !p.control);
-  const playWindows = realPlays.map((p) => [p.t + 0.05, p.t + p.durationMs / 1000 + 0.1]);
   const busy = busyWindows(capture.events, realPlays);
   const isQuiet = (t) => !busy.some(([a, b]) => t >= a && t <= b);
+  const playWindows = realPlays.map((p) => [p.t + 0.05, p.t + p.durationMs / 1000 + 0.1]);
 
-  const signal = vibrationLevel(capture, isQuiet, playWindows);
-  const quietLevels = signal.level.filter((_, i) => isQuiet(signal.times[i]));
-  const threshold = Math.max(6, percentile(quietLevels, 0.8) + 3);
-  const quietStarts = findQuietStarts(signal.times, isQuiet);
+  // Two views of the same sensors: the actuator's main axis, which suits strong and transient-heavy
+  // patterns, and all gyro axes equally, which catches soft ones. A play is judged on whichever view
+  // stands out more from its own quiet stretches, and every quiet stretch is judged the same way, so
+  // looking twice doesn't make chance vibrations look significant.
+  const views = [responseWeightedLevel(capture, isQuiet, playWindows), vibrationLevel(capture, isQuiet)].map((signal) => {
+    const quietLevels = signal.level.filter((_, i) => isQuiet(signal.times[i]));
+    return { signal, threshold: Math.max(6, percentile(quietLevels, 0.8) + 3) };
+  });
+  const quietStarts = findQuietStarts(views[0].signal.times, isQuiet);
 
   const results = plays.map((play, index) => {
     const windowEnd = Math.min(play.t + (play.durationMs + maxLatencyMs + 200) / 1000, plays[index + 1]?.t ?? Infinity);
     const sdk = sdkOutcome(capture.events, play, windowEnd);
-    const metrics = measure(play.pattern, play.t, windowEnd, sdk.stoppedAtMs, signal, threshold, maxLatencyMs);
-    const nulls = quietStarts
+    const nullStarts = quietStarts
       .filter((t) => isQuietSpan(t, play.durationMs, isQuiet) && Math.abs(t - play.t) > 1)
-      .slice(0, NULL_TRIALS)
-      .map((t) => measure(play.pattern, t, t + (windowEnd - play.t), sdk.stoppedAtMs, signal, threshold, maxLatencyMs));
-    const pValue = (key) => (nulls.length >= 10 ? (1 + nulls.filter((n) => n[key] >= metrics[key]).length) / (1 + nulls.length) : null);
-    return describe(play, metrics, sdk, pValue('score'), pValue('energy'));
+      .slice(0, NULL_TRIALS);
+    const perView = views.map(({ signal, threshold }) => ({
+      metrics: measure(play.pattern, play.t, windowEnd, sdk.stoppedAtMs, signal, threshold, maxLatencyMs),
+      nulls: nullStarts.map((t) => measure(play.pattern, t, t + (windowEnd - play.t), sdk.stoppedAtMs, signal, threshold, maxLatencyMs)),
+    }));
+    const significance = (key) => maxStatisticPValue(perView, key);
+    const { best } = significance('score');
+    return describe(play, perView[best].metrics, sdk, significance('score').p, significance('energy').p);
   });
 
   return {
     device: capture.header,
     sampleRateHz: estimateRate(capture.gyro),
-    thresholdDb: +threshold.toFixed(1),
-    axisWeights: signal.weights,
+    thresholdDb: +views[0].threshold.toFixed(1),
+    axisWeights: views[0].signal.weights,
     plays: results,
-    signal,
+    aggregates: aggregateByLabel(results),
+    signal: views[0].signal,
   };
+}
+
+/**
+ * Combines the p-values of every play of the same haptic (Fisher's method), so that a pattern too
+ * soft to confirm from one play can still be confirmed from several.
+ */
+function aggregateByLabel(results) {
+  const byLabel = new Map();
+  for (const r of results) {
+    if (r.control || r.realtime || r.pNull == null || r.sdkFailure) continue;
+    byLabel.set(r.label, [...(byLabel.get(r.label) ?? []), r]);
+  }
+  return [...byLabel.entries()]
+    .filter(([, plays]) => plays.length >= 2)
+    .map(([label, plays]) => {
+      const statistic = -2 * plays.reduce((sum, p) => sum + Math.log(p.pNull), 0);
+      const pCombined = chiSquareSurvival(statistic, 2 * plays.length);
+      return { label, plays: plays.length, pCombined: +pCombined.toFixed(4), felt: pCombined <= MAX_P_DETECTED };
+    });
+}
+
+/**
+ * Standardizes each view's statistic by its own null trials and takes the largest, for the play and for
+ * every null trial alike, so the p-value stays exact however many views are compared.
+ */
+function maxStatisticPValue(perView, key) {
+  const count = perView[0].nulls.length;
+  if (count < 10) return { p: null, best: 0 };
+  const standardize = perView.map(({ nulls }) => {
+    const values = nulls.map((n) => n[key]);
+    const mean = values.reduce((s, v) => s + v, 0) / count;
+    const sd = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / count) || 1;
+    return (v) => (v - mean) / sd;
+  });
+  const observed = perView.map((view, v) => standardize[v](view.metrics[key]));
+  const best = observed.indexOf(Math.max(...observed));
+  const nullMax = Array.from({ length: count }, (_, i) => Math.max(...perView.map((view, v) => standardize[v](view.nulls[i][key]))));
+  return { p: (1 + nullMax.filter((z) => z >= observed[best]).length) / (1 + count), best };
+}
+
+function chiSquareSurvival(x, degreesOfFreedom) {
+  let term = 1;
+  let sum = 1;
+  for (let j = 1; j < degreesOfFreedom / 2; j++) {
+    term *= x / 2 / j;
+    sum += term;
+  }
+  return Math.min(1, Math.exp(-x / 2) * sum);
 }
 
 function collectPlays(events) {
@@ -54,12 +112,41 @@ function collectPlays(events) {
   for (const e of events) {
     if ((e.type === 'play' || e.type === 'play-audio-only') && e.pattern) {
       plays.push({ t: e.t, label: e.label, pattern: e.pattern, systemFeedback: e.type === 'play-audio-only', durationMs: patternDurationMs(e.pattern) });
+    } else if (e.type === 'realtime-discrete') {
+      const pattern = { amplitude: [], frequency: [], discrete: [[0, e.amplitude, e.frequency]] };
+      plays.push({ t: e.t, label: 'RealtimeComposer.playDiscrete', pattern, realtime: true, durationMs: patternDurationMs(pattern) });
     } else if (e.type === 'note' && e.text === 'control-silent') {
       const pattern = plays.findLast((p) => !p.control)?.pattern ?? CONTROL_PATTERN;
       plays.push({ t: e.t + 0.4, label: 'control-silent', pattern, control: true, durationMs: patternDurationMs(pattern) });
     }
   }
-  return plays;
+  return [...plays, ...realtimeSessions(events)].sort((a, b) => a.t - b.t);
+}
+
+/** Turns each run of `RealtimeComposer.set` calls, up to its `stop`, into one stepped pattern. */
+function realtimeSessions(events) {
+  const sessions = [];
+  let current = null;
+  const close = (end) => {
+    if (!current) return;
+    const steps = current.sets.map((e) => [Math.round((e.t - current.t) * 1000), e]);
+    const endMs = Math.round((end - current.t) * 1000);
+    const curve = (key) => steps.flatMap(([ms, e], i) => [[ms, e[key]], [Math.max(ms, (steps[i + 1]?.[0] ?? endMs) - 1), e[key]]]);
+    const pattern = { amplitude: curve('amplitude'), frequency: curve('frequency'), discrete: [] };
+    sessions.push({ t: current.t, label: 'RealtimeComposer', pattern, realtime: true, durationMs: patternDurationMs(pattern) });
+    current = null;
+  };
+  for (const e of events) {
+    if (e.type === 'realtime-set') {
+      if (current && e.t - current.sets.at(-1).t > REALTIME_SESSION_GAP_S) close(current.sets.at(-1).t + 0.1);
+      current ??= { t: e.t, sets: [] };
+      current.sets.push(e);
+    } else if (e.type === 'realtime-stop') {
+      close(e.t);
+    }
+  }
+  close(current ? current.sets.at(-1).t + 0.1 : 0);
+  return sessions;
 }
 
 function busyWindows(events, plays) {
@@ -146,6 +233,7 @@ function describe(play, m, sdk, pNull, pEnergy) {
     t: +play.t.toFixed(3),
     label: play.label,
     control: !!play.control,
+    realtime: play.realtime || undefined,
     systemFeedback: play.systemFeedback || undefined,
     verdict,
     durationMs: Math.round(play.durationMs),

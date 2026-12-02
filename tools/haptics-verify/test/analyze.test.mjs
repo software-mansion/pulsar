@@ -45,6 +45,10 @@ function synthesize(script, { platform = 'ios', rateHz = 100, latencyS = LATENCY
     }
     lines.push(`E ${JSON.stringify({ t: s.t, type: 'play', label: s.label, pattern: s.pattern })}`);
     if (s.sdkEvent) lines.push(`E ${JSON.stringify({ t: s.t + 0.001, type: s.sdkEvent })}`);
+    if (s.realtimeTap) {
+      lines.pop();
+      lines.push(`E ${JSON.stringify({ t: s.t, type: 'realtime-discrete', amplitude: s.realtimeTap, frequency: 0.5 })}`);
+    }
     if (s.stopAtMs) lines.push(`E ${JSON.stringify({ t: s.t + s.stopAtMs / 1000, type: 'stop', label: s.label })}`);
   }
   return parseCapture(lines.join('\n'));
@@ -103,4 +107,16 @@ test('an Android capture at 200 Hz with a slow actuator is analyzed the same way
   const report = analyzeCapture(synthesize(quietSession({ felt: false }), options));
   assert.deepEqual(report.plays.map((p) => p.verdict), ['played', 'not-felt', 'played']);
   assert.ok(Math.abs(report.plays[0].latencyMs - 200) <= 20, `latency ${report.plays[0].latencyMs}`);
+});
+
+test('a RealtimeComposer tap is judged like a one-tap pattern', () => {
+  const tap = { amplitude: [], frequency: [], discrete: [[0, 1, 0.5]] };
+  const report = analyzeCapture(synthesize([...quietSession({}), { t: 30, pattern: tap, realtimeTap: 1 }, { t: 34, pattern: tap, realtimeTap: 1, felt: false }]));
+  const taps = report.plays.filter((p) => p.label === 'RealtimeComposer.playDiscrete');
+  assert.deepEqual(taps.map((p) => p.verdict), ['played', 'not-felt']);
+});
+
+test('repeated plays of one haptic are combined into one verdict', () => {
+  const report = analyzeCapture(synthesize(quietSession({})));
+  assert.deepEqual(report.aggregates.map(({ label, plays, felt }) => ({ label, plays, felt })), [{ label: 'Hammer', plays: 3, felt: true }]);
 });

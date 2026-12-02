@@ -134,4 +134,10 @@ function printTable(report) {
   const line = (cells) => cells.map((c, i) => (i < 2 || i === 9 ? c.padEnd(widths[i]) : c.padStart(widths[i]))).join('  ');
   console.log(line(columns));
   rows.forEach((r) => console.log(line(r)));
+  if (report.aggregates.length) {
+    console.log('\nrepeated plays combined:');
+    for (const a of report.aggregates) {
+      console.log(`  ${a.label.replace(/Preset$/, '')} ×${a.plays}: ${a.felt ? 'felt' : 'not confirmed'} (p ${a.pCombined})`);
+    }
+  }
 }

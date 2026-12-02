@@ -48,14 +48,24 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
 ## Signal processing
 
 - At 100 Hz the actuator's vibration (~150–250 Hz) is aliased into wide-band sample-to-sample jitter.
-  The first difference of each axis keeps it and drops slow motion; each axis is normalized by its quiet
-  noise and weighted by how much it responded in this capture (on an iPhone 14 that picks gyro Z ≈ 60–80 %,
-  gyro Y the rest; the accelerometer barely sees it).
+  The first difference of each axis keeps it and drops slow motion, and each axis is normalized by its quiet
+  noise. Two views are built from that:
+  - **Main axis:** each axis is weighted by how much it responded in this capture. On an iPhone 14 that is
+    gyro Z ≈ 60–85 %; the accelerometer barely sees anything. This view suits strong patterns and taps.
+  - **All gyro axes, weighted equally:** which axis the actuator shakes depends on sharpness and on taps
+    versus sustained vibration, so this view catches soft haptics the main axis misses.
+
+  Each play is judged on the view where it stands out more. The quiet stretches are judged the same way
+  (a max statistic), so looking twice doesn't inflate the p-value.
 - The expected response is computed from the pattern: intensity over time mapped through the sensors'
   sensitivity floor, which depends on sharpness (see `src/expected.mjs`).
 - The actuator latency (40–150 ms, typically 50–70 ms) is found by sliding the expected envelope over the
-  measured one; the matched-filter score at that lag is compared with the same pattern placed over
-  ~60 quiet stretches of the capture, which gives an empirical p-value (`p`) that the vibration is real.
+  measured one. The matched-filter score at that lag is compared with the same pattern placed over up to
+  100 quiet stretches of the capture, which gives an empirical p-value (`p`) that the vibration is real.
+- `RealtimeComposer` calls are judged too: each `playDiscrete` as a one-tap pattern, and each run of `set`
+  calls up to `stop` as a stepped continuous pattern.
+- Repeated plays of the same preset are combined (Fisher's method on their p-values). A haptic too soft to
+  confirm from one play can still be confirmed as "felt" from several.
 - Shape similarity is the Pearson correlation (`corr`) and the share of the pattern's strong 50 ms segments
   that were felt (`cover`). A run of missed strong segments at the end, worth ≥ 20 % of the pattern and
   ≥ 150 ms long, is reported as `partial` with the time it was felt until; an app-initiated `stop()` cuts the
@@ -76,9 +86,18 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
 
 ## Limits
 
-- Soft patterns are invisible: below roughly 0.4 intensity at sharpness 0, 0.2 at sharpness 0.5 and 0.15 at
-  sharpness 1 (continuous), and 0.45 for transients. On the iPhone 14 `Rain`, `Breath` and sometimes `Drone`
-  are below that.
+- Soft haptics are the hard limit. Measured over two shuffled runs of 102 soft trials each, with 60 silent
+  controls (1 false alarm in 60):
+  - **Sustained vibration:** found reliably from intensity 0.2 at sharpness 1 and 0.3 at sharpness 0.5.
+    At sharpness 0 it is unreliable even at 0.3.
+  - **Single taps:** found most of the time only at 0.5 and sharpness 0.
+  - **Soft presets:** `Drone` 6/6, `Feather` 5/6, `Breath` 3/6, `Rain` 0/6.
+
+  Repeating a soft haptic and reading the combined verdict helps: Drone and Feather are confirmed in every
+  run, Breath in one of two.
+- The microphone was tried and doesn't help in an ordinary room. Its 60–700 Hz level barely correlates with
+  the gyro's vibration signal (r ≈ 0.05), and room noise sets the false-alarm bar too high. It also needs a
+  permission and an Info.plist key, so it is not part of the capture.
 - The phone must be still: lying on a desk works best. Handling it adds noise, which shows up as a raised
   threshold or `inconclusive`. Keep ~1 s of quiet before each haptic and some idle time in the run (the
   quiet stretches are the null distribution).

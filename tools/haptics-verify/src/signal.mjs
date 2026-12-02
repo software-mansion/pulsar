@@ -19,11 +19,39 @@ const db = (power) => 10 * Math.log10(Math.max(power, 1e-12));
  *
  * At ~100 Hz the actuator's vibration (150–250 Hz) is aliased, so it shows up as wide-band
  * sample-to-sample jitter rather than at its own frequency. The first difference keeps that jitter
- * and drops slow motion (gravity, the phone being moved). Each axis is normalized by its own quiet
- * noise and weighted by how much it responded to the haptics in this capture, which picks the
- * actuator's axes on any phone model without a per-model table.
+ * and drops slow motion (gravity, the phone being moved). Each gyroscope axis is normalized by its
+ * own quiet noise and the three are summed with equal weight: which axis the actuator shakes most
+ * depends on sharpness and on taps versus sustained vibration, so favouring the strongest axis loses
+ * soft haptics. The accelerometer adds more noise than signal and is used only without a gyroscope.
  */
-export function vibrationLevel(capture, isQuiet, playWindows) {
+export function vibrationLevel(capture, isQuiet) {
+  const samples = capture.gyro.length >= 3 ? capture.gyro : capture.accelerometer;
+  const sensor = samples === capture.gyro ? 'gyro' : 'accelerometer';
+  const times = samples.map((s) => s[0]);
+  const quiet = times.map(isQuiet);
+
+  const axes = [1, 2, 3].map((axis) => {
+    const jitter = samples.map((s, i) => (i ? (s[axis] - samples[i - 1][axis]) ** 2 : 0));
+    const floor = median(jitter.filter((_, i) => quiet[i])) || median(jitter) || 1;
+    return jitter.map((v) => v / floor);
+  });
+
+  const combined = times.map((_, i) => (axes[0][i] + axes[1][i] + axes[2][i]) / 3);
+  const smoothed = combined.map((_, i) => mean(combined.slice(Math.max(0, i - 1), i + 2)));
+  const quietFloor = median(smoothed.filter((_, i) => quiet[i])) || 1;
+  return {
+    times,
+    level: smoothed.map((v) => db(v / quietFloor)),
+    weights: Object.fromEntries(['x', 'y', 'z'].map((a) => [`${sensor}.${a}`, 0.333])),
+  };
+}
+
+/**
+ * Like `vibrationLevel`, but each axis of both sensors is weighted by how much it responded to the
+ * haptics in this capture. That concentrates on the actuator's main axis, which suits strong and
+ * transient-heavy patterns better than the equal mix.
+ */
+export function responseWeightedLevel(capture, isQuiet, playWindows) {
   const series = [];
   for (const [sensor, samples] of [['gyro', capture.gyro], ['accelerometer', capture.accelerometer]]) {
     if (samples.length < 3) continue;
