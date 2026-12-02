@@ -59,7 +59,7 @@ public class RealtimeComposer: NSObject {
 
   @objc public func playDiscrete(amplitude: Float = 1.0, frequency: Float = 0.5) {
     guard engine.isHapticsEnabled else { return }
-    guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+    guard engine.isHapticsSupported() else { return }
 
     let intensityParam = CHHapticEventParameter(parameterID: .hapticIntensity, value: min(max(amplitude, 0), 1))
     let sharpnessParam = CHHapticEventParameter(parameterID: .hapticSharpness, value: min(max(frequency, 0), 1))

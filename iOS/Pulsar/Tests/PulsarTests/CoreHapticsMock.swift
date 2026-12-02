@@ -10,7 +10,9 @@ import ObjectiveC
 /// Swizzling is process-global, so `install()`/`uninstall()` save and restore the original IMPs and
 /// the mock suite runs serialized and in isolation from the real-behavior suites.
 final class HapticMockRecorder {
-    // Test-only global state; access is serialized (mock suite is @Suite(.serialized), main thread).
+    // Test-only global state. The mock suite is @Suite(.serialized) on the main actor; engine
+    // creation and start run on the wrapper's engine queue, and tests read their effects only
+    // after the wrapper has reported the start back on main.
     nonisolated(unsafe) static let shared = HapticMockRecorder()
 
     var enginesCreated = 0
@@ -20,6 +22,16 @@ final class HapticMockRecorder {
     var playerStarts = 0
     var playerStops = 0
     var sentParameters: [(intensity: Float, sharpness: Float)] = []
+    /// `CHHapticEngine()` / `start()` calls made on the main thread.
+    var engineCallsOnMainThread = 0
+    var engineStops = 0
+    var hardwareSupportQueries = 0
+    var registeredAudioURLs: [URL] = []
+    var unregisteredAudioResources: [CHHapticAudioResourceID] = []
+    /// How long `start()` takes, to stand in for a slow haptic server.
+    var startDelay: TimeInterval = 0
+    /// How many of the upcoming `start()` calls fail.
+    var startFailures = 0
     var engines: [CHHapticEngine] = []
     var advancedPlayers: [MockAdvancedPlayer] = []
 
@@ -33,6 +45,13 @@ final class HapticMockRecorder {
         playerStarts = 0
         playerStops = 0
         sentParameters.removeAll()
+        engineCallsOnMainThread = 0
+        engineStops = 0
+        hardwareSupportQueries = 0
+        registeredAudioURLs.removeAll()
+        unregisteredAudioResources.removeAll()
+        startDelay = 0
+        startFailures = 0
     }
 }
 
@@ -95,27 +114,41 @@ enum CoreHapticsMock {
         // capabilitiesForHardware().supportsHaptics -> true
         let cap = CHHapticEngine.capabilitiesForHardware() as AnyObject
         if let capCls: AnyClass = object_getClass(cap) {
-            let supports: @convention(block) (AnyObject) -> Bool = { _ in true }
+            let supports: @convention(block) (AnyObject) -> Bool = { _ in
+                HapticMockRecorder.shared.hardwareSupportQueries += 1
+                return true
+            }
             swizzle(capCls, NSSelectorFromString("supportsHaptics"), supports)
         }
 
         // -initAndReturnError:  -> return self as a shell engine
         let initBlock: @convention(block) (AnyObject, UnsafeMutableRawPointer?) -> AnyObject? = { obj, _ in
             HapticMockRecorder.shared.enginesCreated += 1
+            if Thread.isMainThread { HapticMockRecorder.shared.engineCallsOnMainThread += 1 }
             if let engine = obj as? CHHapticEngine { HapticMockRecorder.shared.engines.append(engine) }
             return obj
         }
         swizzle(engine, NSSelectorFromString("initAndReturnError:"), initBlock)
 
-        // -startAndReturnError: -> YES
-        let startBlock: @convention(block) (AnyObject, UnsafeMutableRawPointer?) -> Bool = { _, _ in
-            HapticMockRecorder.shared.startCalls += 1
+        // -startAndReturnError: -> YES after `startDelay`, or NO while `startFailures` remain
+        let startBlock: @convention(block) (AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool = { _, error in
+            let recorder = HapticMockRecorder.shared
+            recorder.startCalls += 1
+            if Thread.isMainThread { recorder.engineCallsOnMainThread += 1 }
+            if recorder.startDelay > 0 { Thread.sleep(forTimeInterval: recorder.startDelay) }
+            if recorder.startFailures > 0 {
+                recorder.startFailures -= 1
+                error?.pointee = NSError(domain: CHHapticError.errorDomain, code: CHHapticError.Code.serverInitFailed.rawValue)
+                return false
+            }
             return true
         }
         swizzle(engine, NSSelectorFromString("startAndReturnError:"), startBlock)
 
-        // -stopWithCompletionHandler: -> no-op
-        let stopBlock: @convention(block) (AnyObject, AnyObject?) -> Void = { _, _ in }
+        // -stopWithCompletionHandler: -> recorded
+        let stopBlock: @convention(block) (AnyObject, AnyObject?) -> Void = { _, _ in
+            HapticMockRecorder.shared.engineStops += 1
+        }
         swizzle(engine, NSSelectorFromString("stopWithCompletionHandler:"), stopBlock)
 
         // -createPlayerWithPattern:error: -> fake pattern player
@@ -133,6 +166,20 @@ enum CoreHapticsMock {
             return player
         }
         swizzle(engine, NSSelectorFromString("createAdvancedPlayerWithPattern:error:"), advancedBlock)
+
+        // -registerAudioResource:options:error: -> sequential ids
+        let registerBlock: @convention(block) (AnyObject, NSURL, NSDictionary, UnsafeMutableRawPointer?) -> CHHapticAudioResourceID = { _, url, _, _ in
+            HapticMockRecorder.shared.registeredAudioURLs.append(url as URL)
+            return HapticMockRecorder.shared.registeredAudioURLs.count
+        }
+        swizzle(engine, NSSelectorFromString("registerAudioResource:options:error:"), registerBlock)
+
+        // -unregisterAudioResource:error: -> YES
+        let unregisterBlock: @convention(block) (AnyObject, CHHapticAudioResourceID, UnsafeMutableRawPointer?) -> Bool = { _, id, _ in
+            HapticMockRecorder.shared.unregisteredAudioResources.append(id)
+            return true
+        }
+        swizzle(engine, NSSelectorFromString("unregisterAudioResource:error:"), unregisterBlock)
     }
 
     static func uninstall() {
