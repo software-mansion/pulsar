@@ -17,6 +17,9 @@ All notable changes to the Pulsar iOS SDK are documented here.
 
 ### Fixed
 
+- **A pattern played while the haptic engine was starting was lost**: the first haptic after launch, after
+  `stopHaptics()` or after re-enabling haptics. Such a play now starts once the engine runs, unless it would start more
+  than 1 s late, or haptics, its player or the engine start are stopped first.
 - **A pattern parsed while haptics couldn't play stayed silent until it was parsed again.** `PatternComposer` only
   created its players at parse time, which is skipped while the app isn't active (a background launch, or mid-resign)
   or haptics are disabled, and `play()` never retried, so presets first used then stayed silent for good. `play()` now

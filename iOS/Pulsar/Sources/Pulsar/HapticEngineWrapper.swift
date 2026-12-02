@@ -38,6 +38,12 @@ public final class HapticEngineWrapper: @unchecked Sendable {
   // than on every haptic. Immutable, so synchronous host methods can read it from any thread.
   private let supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
   private var installedEngineID = 0
+  // Plays requested while the engine starts, started once it runs. Stopping haptics, the
+  // player or a failed start drops them.
+  private var queuedPlays: [QueuedPlay] = []
+  // A queued play that would start later than this after it was requested is dropped instead:
+  // a haptic that lags its trigger by more than this no longer reads as feedback for it.
+  var maxQueuedPlayDelay: TimeInterval = 1
 
   public init() {}
 
@@ -88,7 +94,7 @@ public extension HapticEngineWrapper {
 
     startEngine()
     // While the engine is still starting, hand out an id without a player.
-    // `playPlayer(id:pattern:)` builds the player from the pattern on first play.
+    // `playPlayer(id:pattern:)` builds the player from the pattern once the engine runs.
     guard initialized else { return reservePlayerId() }
     guard let player = buildPatternPlayer(pattern: pattern) else { return nil }
 
@@ -148,6 +154,10 @@ public extension HapticEngineWrapper {
     guard let pattern else { return }
 
     startEngine()
+    guard initialized else {
+      queuePlayUntilEngineStarts(id: id, pattern: pattern)
+      return
+    }
     guard let player = buildPatternPlayer(pattern: pattern) else { return }
 
     registerRecreatedPlayer(player, for: id)
@@ -156,6 +166,7 @@ public extension HapticEngineWrapper {
 
   func stopPlayer(id: Int) {
     assertMainThread()
+    dropQueuedPlay(id: id)
     guard let player = playerRegistry[id] else { return }
     stopPlayer(player, errorPrefix: "Error stopping player")
     unregisterPlayer(id)
@@ -163,6 +174,7 @@ public extension HapticEngineWrapper {
 
   func removePlayer(id: Int) {
     assertMainThread()
+    dropQueuedPlay(id: id)
     if let player = playerRegistry[id] {
       try? player.stop(atTime: 0)
     }
@@ -316,12 +328,14 @@ private extension HapticEngineWrapper {
         started.stop()
       } else {
         initialized = true
+        startQueuedPlays()
       }
     case .failure(let error):
       print("Error starting engine: \(error.localizedDescription)")
       engine = nil
       if start.createsEngine {
         startFailed = true
+        queuedPlays.removeAll()
       } else if !isPendingStartCancelled {
         // The system may have destroyed the engine that failed to restart, so try a new one.
         startEngine()
@@ -431,6 +445,7 @@ private extension HapticEngineWrapper {
     playerRegistry.removeAll()
     playerCreationOrder.removeAll()
     cachedRealtimePlayer = nil
+    queuedPlays.removeAll()
   }
 
   func stopAllRegisteredPlayers() {
@@ -495,6 +510,38 @@ private extension HapticEngineWrapper {
       print("\(errorPrefix): \(error.localizedDescription)")
     }
   }
+
+  func queuePlayUntilEngineStarts(id: Int, pattern: CHHapticPattern) {
+    guard pendingStart != nil else { return }
+    dropQueuedPlay(id: id)
+    queuedPlays.append(QueuedPlay(id: id, pattern: pattern, requestedAt: ProcessInfo.processInfo.systemUptime))
+  }
+
+  func dropQueuedPlay(id: Int) {
+    queuedPlays.removeAll { $0.id == id }
+  }
+
+  func startQueuedPlays() {
+    let plays = queuedPlays
+    queuedPlays.removeAll()
+    let now = ProcessInfo.processInfo.systemUptime
+    for play in plays {
+      let delay = now - play.requestedAt
+      guard delay <= maxQueuedPlayDelay else {
+        print("Pulsar: dropped a haptic requested \(Int(delay * 1000)) ms before the engine started")
+        continue
+      }
+      guard let player = buildPatternPlayer(pattern: play.pattern) else { continue }
+      registerRecreatedPlayer(player, for: play.id)
+      startPlayer(player, errorPrefix: "Error starting queued player")
+    }
+  }
+}
+
+private struct QueuedPlay {
+  let id: Int
+  let pattern: CHHapticPattern
+  let requestedAt: TimeInterval
 }
 
 /// Creates (if needed) and starts an engine on `engineQueue`. `result` is written
