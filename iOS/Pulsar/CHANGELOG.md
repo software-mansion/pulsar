@@ -4,6 +4,27 @@ All notable changes to the Pulsar iOS SDK are documented here.
 
 ## Unreleased
 
+### Added
+
+- **`SeekablePatternPlayer`** (`Pulsar.getSeekablePatternPlayer()`) plays a pattern in time with another clock, such
+  as a video's: it parses once, starts at a host time, and seeks, resumes or changes rate in place. Its continuous layer
+  isn't cut off at 30 s.
+
+### Changed
+
+- `PatternData`, `ContinuousPattern`, `ValuePoint` and `DiscretePoint` are now `final` and `Sendable`, so they can no
+  longer be subclassed.
+
+### Fixed
+
+- The haptic engine is created and started off the main thread, so a slow haptic server no longer hangs the app on
+  the first haptic or when it becomes active (#302). Haptics requested while the engine is starting are dropped. A
+  pattern's sound is registered once the engine runs, on its next play, so patterns with sound don't wait either.
+- An engine that fails to be created is retried only when the app becomes active again, the engine resets or haptics
+  are re-enabled, instead of on every haptic. An existing engine that fails to restart is replaced with a new one.
+- The engine is restarted, not recreated, when the app becomes active and after an engine reset, and sounds are
+  registered again after a reset.
+
 ### Changed (CocoaPods only — breaking)
 
 - **The CocoaPod is renamed `Pulsar-haptics` → `PulsarHaptics`**, and its module is

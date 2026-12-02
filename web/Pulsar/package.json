@@ -1,6 +1,6 @@
 {
   "name": "pulsar-haptics",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A TypeScript library for playing haptics on web devices — works in vanilla JS, React, and any modern framework.",
   "license": "MIT",
   "type": "module",
@@ -42,7 +42,8 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "clean": "rm -rf dist node_modules .turbo *.tsbuildinfo",
-    "prepublishOnly": "npm run clean && npm install && npm run build"
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run clean && npm install"
   },
   "peerDependencies": {
     "react": ">=16.8.0"
