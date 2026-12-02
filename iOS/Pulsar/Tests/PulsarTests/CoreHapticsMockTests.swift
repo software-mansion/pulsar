@@ -72,9 +72,9 @@ struct CoreHapticsMockTests {
         CoreHapticsMock.install()
         defer { CoreHapticsMock.uninstall() }
         let recorder = HapticMockRecorder.shared
-        recorder.startDelay = 0.1
 
         let engine = backgroundLaunchedEngine()
+        recorder.startDelay = 0.1
         let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
         composer.parsePattern(hapticsData: patternData)
         #expect(recorder.enginesCreated == 0)
