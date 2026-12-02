@@ -45,30 +45,35 @@ internal class IOSPatternComposerHandle(
     private var continuousPattern: CHHapticPattern? = null
     private var discretePattern: CHHapticPattern? = null
     private var audioBuffer: IOSAudioBuffer? = null
-    private var hasSound = false
+    // For a pattern with sound, the simulated audio is rendered only if the sound can't be attached.
+    private var simulatedAudioSource: PatternData? = null
     // A temp file holding the trimmed audio window, when start/duration were given (Core
     // Haptics registers an audio resource by URL only, so a windowed clip is sliced to a
     // file first). Removed on the next parse and on dispose.
     private var tempAudioURL: NSURL? = null
+    private var sound: Sound? = null
+    private var discreteHapticEvents: List<CHHapticEvent> = emptyList()
     private var audioResourceId: CHHapticAudioResourceID? = null
+    // The engine generation the sound was last registered with. The engine may still be
+    // starting when the pattern is parsed, so the sound is registered on a later play.
+    private var soundEngineGeneration: Int? = null
+
+    private class Sound(val url: NSURL, val volume: Float, val offset: Long)
 
     override fun parsePattern(pattern: PatternData, fromMs: Long) {
         releaseCurrentPattern()
-        parse(PatternSeek.patternFrom(pattern, fromMs), audioEvent = null)
+        parse(PatternSeek.patternFrom(pattern, fromMs))
     }
 
     override fun parsePatternWithSound(pattern: PatternData, sound: SoundData, fromMs: Long) {
         releaseCurrentPattern()
-        parse(
-            PatternSeek.patternFrom(pattern, fromMs),
-            audioEvent = makeAudioEvent(PatternSeek.soundFrom(sound, fromMs)),
-        )
+        this.sound = makeSound(PatternSeek.soundFrom(sound, fromMs))
+        parse(PatternSeek.patternFrom(pattern, fromMs))
     }
 
-    private fun parse(pattern: PatternData, audioEvent: CHHapticEvent?) {
+    private fun parse(pattern: PatternData) {
         discreteLine.reset()
         continuousLine.reset()
-        hasSound = audioEvent != null
 
         val intensityCurveLine = continuousLine.intensityCurveLine
         val sharpnessCurveLine = continuousLine.sharpnessCurveLine
@@ -106,28 +111,19 @@ internal class IOSPatternComposerHandle(
                 continuousPattern = null
                 continuousPlayerId = null
             }
-
-            val discreteEvents = discreteLine.getEvents + listOfNotNull(audioEvent)
-            if (discreteEvents.isNotEmpty()) {
-                val patternToPlay = CHHapticPattern(
-                    events = discreteEvents,
-                    parameters = emptyList<Any>(),
-                    error = null,
-                )
-                discretePattern = patternToPlay
-                discretePlayerId = engine.createPlayer(patternToPlay)
-            } else {
-                discretePattern = null
-                discretePlayerId = null
-            }
         }.onFailure {
             log("Error parsing pattern: ${it.message}")
         }
 
-        audioBuffer = audioSimulator.parsePattern(pattern)
+        discreteHapticEvents = discreteLine.getEvents.toList()
+        registerSoundIfNeeded()
+        buildDiscretePlayer()
+
+        audioBuffer = if (sound == null) audioSimulator.parsePattern(pattern) else null
+        simulatedAudioSource = if (sound == null) null else pattern
     }
 
-    private fun makeAudioEvent(sound: SoundData): CHHapticEvent? {
+    private fun makeSound(sound: SoundData): Sound? {
         val sourceUrl = resolveSoundURL(sound.uri) ?: run {
             log("could not resolve sound uri: ${sound.uri}")
             return null
@@ -139,8 +135,22 @@ internal class IOSPatternComposerHandle(
         } else {
             sourceUrl
         }
-        val resourceId = engine.registerAudioResource(url) ?: return null
-        audioResourceId = resourceId
+        return Sound(url, sound.volume, sound.offset)
+    }
+
+    /** Returns whether the sound was (re)registered, which makes the discrete pattern outdated. */
+    private fun registerSoundIfNeeded(): Boolean {
+        val sound = sound ?: return false
+        engine.prepareEngine()
+        if (!engine.isEngineRunning || soundEngineGeneration == engine.engineGeneration) return false
+        soundEngineGeneration = engine.engineGeneration
+        audioResourceId = engine.registerAudioResource(sound.url)
+        return true
+    }
+
+    private fun makeAudioEvent(): CHHapticEvent? {
+        val sound = sound ?: return null
+        val resourceId = audioResourceId ?: return null
         return CHHapticEvent(
             audioResourceID = resourceId,
             parameters = listOf(
@@ -148,6 +158,22 @@ internal class IOSPatternComposerHandle(
             ),
             relativeTime = maxOf(0L, sound.offset).toDouble() / 1000.0,
         )
+    }
+
+    private fun buildDiscretePlayer() {
+        discretePlayerId?.let(engine::removePlayer)
+        discretePlayerId = null
+        discretePattern = null
+
+        val events = discreteHapticEvents + listOfNotNull(makeAudioEvent())
+        if (events.isEmpty()) return
+        runCatching {
+            val patternToPlay = CHHapticPattern(events = events, parameters = emptyList<Any>(), error = null)
+            discretePattern = patternToPlay
+            discretePlayerId = engine.createPlayer(patternToPlay)
+        }.onFailure {
+            log("Error parsing pattern: ${it.message}")
+        }
     }
 
     private fun sliceAudioToTempFile(sourceUrl: NSURL, startMs: Long, durationMs: Long): NSURL? {
@@ -190,8 +216,14 @@ internal class IOSPatternComposerHandle(
         continuousPattern = null
         discretePattern = null
 
-        audioResourceId?.let { engine.unregisterAudioResource(it) }
+        val resourceId = audioResourceId
+        if (resourceId != null && soundEngineGeneration == engine.engineGeneration) {
+            engine.unregisterAudioResource(resourceId)
+        }
         audioResourceId = null
+        soundEngineGeneration = null
+        sound = null
+        discreteHapticEvents = emptyList()
         tempAudioURL?.path?.let { path ->
             runCatching { NSFileManager.defaultManager.removeItemAtPath(path, null) }
         }
@@ -213,12 +245,22 @@ internal class IOSPatternComposerHandle(
     }
 
     override fun play() {
-        if (!hasSound) audioSimulator.play(audioBuffer)
+        if (registerSoundIfNeeded()) buildDiscretePlayer()
+        playSimulatedAudioIfNeeded()
         continuousPlayerId?.let { engine.playPlayer(it, continuousPattern) }
         discretePlayerId?.let { engine.playPlayer(it, discretePattern) }
     }
 
     override fun playAudioOnly() {
+        playSimulatedAudioIfNeeded()
+    }
+
+    private fun playSimulatedAudioIfNeeded() {
+        if (audioResourceId != null) return
+        simulatedAudioSource?.let {
+            audioBuffer = audioSimulator.parsePattern(it)
+            simulatedAudioSource = null
+        }
         audioSimulator.play(audioBuffer)
     }
 
@@ -232,6 +274,6 @@ internal class IOSPatternComposerHandle(
         stop()
         releaseCurrentPattern()
         audioBuffer = null
-        hasSound = false
+        simulatedAudioSource = null
     }
 }
