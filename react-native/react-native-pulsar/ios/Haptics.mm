@@ -1,5 +1,6 @@
 #import "Haptics.h"
 #import <UIKit/UIKit.h>
+#import <atomic>
 #if __has_include(<Pulsar/Pulsar-Swift.h>)
 // Local sources mode (USE_LOCAL_PULSAR_IOS=1) under use_frameworks!: Swift compiled
 // into this pod's `Pulsar` module and exposed as a framework header.
@@ -20,7 +21,7 @@
 @implementation RNPulsar {
   Pulsar *pulsar_;
   RealtimeComposer *realtimeComposer_;
-  int nextId;
+  std::atomic<int> nextId_;
   NSMutableDictionary<NSNumber*, PatternComposer*> *patternComposersRegistry_;
   NSMutableDictionary<NSString*, LoadedBundle*> *bundlesRegistry_;
   unsigned long bundleTokenSeq_;
@@ -60,12 +61,37 @@ RCT_EXPORT_MODULE()
   if (self) {
     pulsar_ = [[Pulsar alloc] init];
     realtimeComposer_ = [pulsar_ getRealtimeComposer];
-    nextId = 1;
+    nextId_ = 1;
     patternComposersRegistry_ = [NSMutableDictionary new];
     bundlesRegistry_ = [NSMutableDictionary new];
     bundleTokenSeq_ = 0;
   }
   return self;
+}
+
+// React Native calls this on `methodQueue` (main) and then releases the module on the JavaScript
+// thread. Stop and release everything that owns players here, so the last references to them go
+// away on main.
+- (void)invalidate
+{
+  for (PatternComposer *composer in patternComposersRegistry_.allValues) {
+    [composer dispose];
+  }
+  [patternComposersRegistry_ removeAllObjects];
+
+  NSArray<LoadedBundle *> *bundles;
+  @synchronized (bundlesRegistry_) {
+    bundles = bundlesRegistry_.allValues;
+    [bundlesRegistry_ removeAllObjects];
+  }
+  for (LoadedBundle *bundle in bundles) {
+    [bundle dispose];
+  }
+
+  [realtimeComposer_ stop];
+  [pulsar_ stopHaptics];
+  realtimeComposer_ = nil;
+  pulsar_ = nil;
 }
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
@@ -302,17 +328,25 @@ static PatternData *PatternDataFromJSPattern(JS::NativeRNPulsar::Pattern &data) 
   return [[PatternData alloc] initWithContinuousPattern:continuousPattern discretePattern:discretePoints];
 }
 
+// Synchronous methods run on the JavaScript thread, not on `methodQueue`. The pattern is prepared
+// here, and the part that touches the engine and the registry is queued on main, ahead of the
+// play/stop/release calls for this id, which arrive on `methodQueue` (main) after it.
+- (NSNumber *)registerPatternComposer:(PatternComposer *)composer prepared:(PreparedPattern *)prepared {
+  int patternId = nextId_++;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    RNPulsarPerformSafely(@"PatternComposer_apply", ^{
+      [composer apply:prepared];
+    });
+    self->patternComposersRegistry_[@(patternId)] = composer;
+  });
+  return @(patternId);
+}
+
 - (nonnull NSNumber *)PatternComposer_parsePattern:(JS::NativeRNPulsar::Pattern &)data
                                            fromMs:(double)fromMs {
-  auto patternComposer = [pulsar_ getPatternComposer];
-
-  PatternData *patternData = PatternDataFromJSPattern(data);
-  [patternComposer parsePatternWithHapticsData:patternData fromMs:fromMs];
-
-  int currentId = nextId;
-  nextId++;
-  patternComposersRegistry_[@(currentId)] = patternComposer;
-  return @(currentId);
+  PatternComposer *composer = [pulsar_ getPatternComposer];
+  PreparedPattern *prepared = [composer prepareWithHapticsData:PatternDataFromJSPattern(data) fromMs:fromMs];
+  return [self registerPatternComposer:composer prepared:prepared];
 }
 
 - (nonnull NSNumber *)PatternComposer_parsePatternWithSound:(JS::NativeRNPulsar::Pattern &)data
@@ -321,21 +355,15 @@ static PatternData *PatternDataFromJSPattern(JS::NativeRNPulsar::Pattern &data) 
                                                     offset:(double)offset
                                                      start:(double)start
                                                   duration:(double)duration {
-  auto patternComposer = [pulsar_ getPatternComposer];
-
-  PatternData *patternData = PatternDataFromJSPattern(data);
-  [patternComposer parsePatternWithSoundWithHapticsData:patternData
-                                                    uri:uri
-                                                 volume:(float)volume
-                                                 offset:offset
-                                                  start:start
-                                               duration:duration
-                                                 fromMs:0];
-
-  int currentId = nextId;
-  nextId++;
-  patternComposersRegistry_[@(currentId)] = patternComposer;
-  return @(currentId);
+  PatternComposer *composer = [pulsar_ getPatternComposer];
+  PreparedPattern *prepared = [composer prepareWithSoundWithHapticsData:PatternDataFromJSPattern(data)
+                                                                    uri:uri
+                                                                 volume:(float)volume
+                                                                 offset:offset
+                                                                  start:start
+                                                               duration:duration
+                                                                 fromMs:0];
+  return [self registerPatternComposer:composer prepared:prepared];
 }
 
 - (void)PatternComposer_play:(double)patternId {
