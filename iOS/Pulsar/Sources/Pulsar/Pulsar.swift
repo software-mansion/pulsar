@@ -10,6 +10,7 @@ import UIKit
   
   @objc public override init() {
     realtimeComposer = RealtimeComposer(engine: self.engine)
+    SensorCapture.shared?.start()
   }
   
   @objc public func getPresets() -> PresetsWrapper {

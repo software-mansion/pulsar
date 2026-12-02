@@ -9,6 +9,7 @@ import android.os.Vibrator
 import android.os.vibrator.VibratorFrequencyProfile
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.swmansion.pulsar.diagnostics.SensorCapture
 import com.swmansion.pulsar.types.CompatibilityMode
 
 class HapticEngineWrapper internal constructor(
@@ -56,20 +57,30 @@ class HapticEngineWrapper internal constructor(
     /** Plays [vendorPatternJson] on the OS vendor engine, or [fallback] when there is none or it fails. */
     internal fun playPattern(vendorPatternJson: String?, fallback: VibrationEffect?) {
         if (!canVibrate()) {
+            SensorCapture.mark("player-skipped") {
+                mapOf("enabled" to isHapticsEnabled, "permission" to hasVibrationPermission)
+            }
             return
         }
         if (vendorPatternJson != null && vendorHaptics?.play(vendorPatternJson) == true) {
+            SensorCapture.mark("player-started") { mapOf("engine" to "vendor") }
             return
         }
-        fallback?.let { vibrateUnchecked(it) }
+        if (fallback == null) {
+            SensorCapture.mark("player-missing")
+            return
+        }
+        vibrateUnchecked(fallback)
     }
 
     private fun vibrateUnchecked(vibrationEffect: VibrationEffect) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 vibrationService.vibrate(vibrationEffect)
+                SensorCapture.mark("player-started")
             } catch (securityException: SecurityException) {
                 Log.w(TAG, "Skipping vibration because the app cannot use the vibrator", securityException)
+                SensorCapture.mark("player-start-failed") { mapOf("error" to securityException.message) }
             }
         } else {
             Log.w(TAG, "Incompatible Android version. Minimal supported version is Android API 26")

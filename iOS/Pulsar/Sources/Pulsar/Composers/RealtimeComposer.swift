@@ -36,6 +36,7 @@ public class RealtimeComposer: NSObject {
       CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: min(max(amplitude, 0), 1), relativeTime: 0),
       CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: min(max(frequency, 0), 1), relativeTime: 0)
     ]
+    SensorCapture.shared?.mark("realtime-set", ["amplitude": Double(amplitude), "frequency": Double(frequency)])
     do {
       try player.sendParameters(parameters, atTime: 0)
     } catch {
@@ -45,6 +46,7 @@ public class RealtimeComposer: NSObject {
 
   @objc public func stop() {
     guard isPlaying else { return }
+    SensorCapture.shared?.mark("realtime-stop")
     do {
       try engine?.getRealtimePlayer()?.stop(atTime: 0)
     } catch {
@@ -63,6 +65,7 @@ public class RealtimeComposer: NSObject {
 
     let intensityParam = CHHapticEventParameter(parameterID: .hapticIntensity, value: min(max(amplitude, 0), 1))
     let sharpnessParam = CHHapticEventParameter(parameterID: .hapticSharpness, value: min(max(frequency, 0), 1))
+    SensorCapture.shared?.mark("realtime-discrete", ["amplitude": Double(amplitude), "frequency": Double(frequency)])
     let event = CHHapticEvent(eventType: .hapticTransient, parameters: [intensityParam, sharpnessParam], relativeTime: 0)
 
     do {

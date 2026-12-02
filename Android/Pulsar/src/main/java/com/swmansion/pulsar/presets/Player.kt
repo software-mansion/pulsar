@@ -12,6 +12,7 @@ open class Player(
     private var composer: PatternComposer = haptics.getPatternComposer()
 
     init {
+        composer.captureLabel = this::class.java.simpleName
         composer.parsePattern(pattern)
     }
 

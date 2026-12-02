@@ -48,7 +48,7 @@ Pod::Spec.new do |s|
   }
 
   if use_local_pulsar_ios
-    s.frameworks = "AVFoundation", "CoreHaptics", "UIKit"
+    s.frameworks = "AVFoundation", "CoreHaptics", "CoreMotion", "UIKit"
   else
     s.dependency "PulsarHaptics", pulsar_ios_pod_version
     # The published `PulsarHaptics` pod compiles its Swift into the `PulsarHaptics`

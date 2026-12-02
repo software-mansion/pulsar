@@ -138,7 +138,12 @@ public extension HapticEngineWrapper {
   func playPlayer(id: Int, pattern: CHHapticPattern? = nil) {
     assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
-    guard canPlayHaptics() else { return }
+    guard canPlayHaptics() else {
+      SensorCapture.shared?.mark("player-skipped", [
+        "player": id, "enabled": isHapticsEnabled, "appActive": isAppActive(), "supported": isHapticsSupported()
+      ])
+      return
+    }
 
     if let player = playerRegistry[id] {
       startPlayer(player, errorPrefix: "Error starting player")
@@ -148,7 +153,10 @@ public extension HapticEngineWrapper {
     guard let pattern else { return }
 
     startEngine()
-    guard let player = buildPatternPlayer(pattern: pattern) else { return }
+    guard let player = buildPatternPlayer(pattern: pattern) else {
+      SensorCapture.shared?.mark("player-missing", ["player": id, "engineRunning": initialized])
+      return
+    }
 
     registerRecreatedPlayer(player, for: id)
     startPlayer(player, errorPrefix: "Error starting recreated player")
@@ -317,8 +325,12 @@ private extension HapticEngineWrapper {
       } else {
         initialized = true
       }
+      SensorCapture.shared?.mark(
+        "engine-started", ["generation": engineGeneration, "cancelled": isPendingStartCancelled]
+      )
     case .failure(let error):
       print("Error starting engine: \(error.localizedDescription)")
+      SensorCapture.shared?.mark("engine-start-failed", ["error": error.localizedDescription])
       engine = nil
       if start.createsEngine {
         startFailed = true
@@ -363,7 +375,8 @@ private extension HapticEngineWrapper {
     installedEngineID += 1
     let engineID = installedEngineID
 
-    engine?.stoppedHandler = { [weak self] _ in
+    engine?.stoppedHandler = { [weak self] reason in
+      SensorCapture.shared?.mark("engine-stopped", ["reason": reason.rawValue])
       DispatchQueue.main.async { [weak self] in
         guard let self, self.isInstalledEngine(engineID) else { return }
         self.initialized = false
@@ -374,6 +387,7 @@ private extension HapticEngineWrapper {
     // After a reset, players and audio resources are gone, but the engine itself
     // can be started again, which avoids creating a new one.
     engine?.resetHandler = { [weak self] in
+      SensorCapture.shared?.mark("engine-reset")
       DispatchQueue.main.async { [weak self] in
         guard let self, self.isInstalledEngine(engineID) else { return }
         self.initialized = false
@@ -483,8 +497,10 @@ private extension HapticEngineWrapper {
   func startPlayer(_ player: CHHapticPatternPlayer, errorPrefix: String) {
     do {
       try player.start(atTime: 0)
+      SensorCapture.shared?.mark("player-started")
     } catch {
       print("\(errorPrefix): \(error.localizedDescription)")
+      SensorCapture.shared?.mark("player-start-failed", ["error": error.localizedDescription])
     }
   }
 

@@ -10,6 +10,7 @@ import com.swmansion.pulsar.bundle.LoadedBundle
 import com.swmansion.pulsar.bundle.PulsarBundleException
 import com.swmansion.pulsar.composers.PatternComposer
 import com.swmansion.pulsar.composers.RealtimeComposer
+import com.swmansion.pulsar.diagnostics.SensorCapture
 import com.swmansion.pulsar.haptics.HapticEngineWrapper
 import com.swmansion.pulsar.presets.PresetsWrapper
 import com.swmansion.pulsar.types.CompatibilityMode
@@ -32,6 +33,10 @@ open class Pulsar(protected var context: Context) {
             RealtimeComposerStrategy.PRIMITIVE_TICK
         }
     private var realtimeComposer: RealtimeComposer? = null
+
+    init {
+        SensorCapture.attach(context)
+    }
 
     protected open fun createPresets(): PresetsWrapper =
         PresetsWrapper(this, ActivityProvider(context as Activity), engine)

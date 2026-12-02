@@ -32,6 +32,11 @@ struct MainTabView: View {
                 .tabItem {
                     Label("API Tests", systemImage: "hammer.fill")
                 }
+
+            SensorLabView()
+                .tabItem {
+                    Label("Sensor Lab", systemImage: "gauge.with.dots.needle.33percent")
+                }
         }
     }
 }

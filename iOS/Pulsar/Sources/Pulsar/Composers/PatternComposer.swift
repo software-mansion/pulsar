@@ -19,6 +19,7 @@ public final class PreparedPattern: NSObject, @unchecked Sendable {
   // (Core Haptics registers an audio resource by URL only, so a windowed clip has to be
   // sliced to a file first).
   let tempAudioURL: URL?
+  let source: PatternData
 
   fileprivate init(hapticsData: PatternData, sound: PatternComposer.Sound?, tempAudioURL: URL?, audioSimulator: AudioSimulator) {
     var discreteLine = DiscreteLine()
@@ -40,6 +41,7 @@ public final class PreparedPattern: NSObject, @unchecked Sendable {
     discreteHapticEvents = discreteLine.getEvents
     self.sound = sound
     self.tempAudioURL = tempAudioURL
+    source = hapticsData
     audioBuffer = sound == nil ? audioSimulator.parsePattern(from: hapticsData) : nil
     simulatedAudioSource = sound == nil ? nil : hapticsData
   }
@@ -95,6 +97,8 @@ public class PatternComposer: NSObject {
   // The engine generation the sound was last registered with. The engine may still be
   // starting when the pattern is parsed, so the sound is registered on a later play.
   private var soundEngineGeneration: Int?
+  /// Names the pattern in the sensor capture.
+  public var captureLabel: String?
 
   fileprivate struct Sound {
     let url: URL
@@ -260,6 +264,7 @@ public class PatternComposer: NSObject {
   }
 
   @objc public func play() {
+    markCapture("play")
     if registerSoundIfNeeded() {
       buildDiscretePlayer()
     }
@@ -279,6 +284,7 @@ public class PatternComposer: NSObject {
   }
 
   @objc public func playAudioOnly() {
+    markCapture("play-audio-only")
     playSimulatedAudioIfNeeded()
   }
 
@@ -291,7 +297,20 @@ public class PatternComposer: NSObject {
     audioSimulator.play(buffer: audioBuffer)
   }
 
+  private func markCapture(_ type: String) {
+    guard let capture = SensorCapture.shared else { return }
+    var fields: [String: Any] = [
+      "label": captureLabel ?? "",
+      "engineRunning": engine.isEngineRunning,
+      "canPlay": engine.canPlayHaptics(),
+      "hasSound": prepared?.sound != nil,
+    ]
+    if let source = prepared?.source { fields["pattern"] = SensorCapture.encode(source) }
+    capture.mark(type, fields)
+  }
+
   @objc public func stop() {
+    SensorCapture.shared?.mark("stop", ["label": captureLabel ?? ""])
     audioSimulator.stop()
     if let id = continuousPlayerId { engine.stopPlayer(id: id) }
     if let id = discretePlayerId { engine.stopPlayer(id: id) }

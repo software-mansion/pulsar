@@ -17,6 +17,6 @@ haptic sequences, and a real-time composer for gesture-driven feedback.
   s.platform         = :ios, '13.0'
   s.swift_version    = '5.9'
   s.source_files     = 'Sources/Pulsar/**/*.swift'
-  s.frameworks       = 'AVFoundation', 'CoreHaptics', 'UIKit'
+  s.frameworks       = 'AVFoundation', 'CoreHaptics', 'CoreMotion', 'UIKit'
   s.requires_arc     = true
 end
