@@ -13,12 +13,24 @@ public class PatternComposer: NSObject {
   private var discretePattern: CHHapticPattern?
   private var audioBuffer: AVAudioPCMBuffer?
   private var audioSimulator: AudioSimulator!
-  private var hasSound = false
+  // For a pattern with sound, the simulated audio is rendered only if the sound can't be attached.
+  private var simulatedAudioSource: PatternData?
   // A temp file holding the trimmed audio window, when `start`/`duration` were given
   // (Core Haptics registers an audio resource by URL only, so a windowed clip has to be
   // sliced to a file first). Removed on the next parse and on dispose.
   private var tempAudioURL: URL?
+  private var sound: Sound?
+  private var discreteHapticEvents: [CHHapticEvent] = []
   private var audioResourceID: CHHapticAudioResourceID?
+  // The engine generation the sound was last registered with. The engine may still be
+  // starting when the pattern is parsed, so the sound is registered on a later play.
+  private var soundEngineGeneration: Int?
+
+  private struct Sound {
+    let url: URL
+    let volume: Float
+    let offset: Double
+  }
 
   public convenience init(engine: HapticEngineWrapper, audioSimulator: AudioSimulator) {
     self.init()
@@ -33,7 +45,7 @@ public class PatternComposer: NSObject {
   /// `fromMs` starts the pattern that far into its own timeline.
   @objc public func parsePattern(hapticsData: PatternData, fromMs: Double = 0) {
     releaseCurrentPattern()
-    parse(hapticsData: PatternSeek.pattern(hapticsData, from: fromMs), audioEvent: nil)
+    parse(hapticsData: PatternSeek.pattern(hapticsData, from: fromMs))
   }
 
   /// `start`/`duration` are the authored trim window in the file; `fromMs` seeks the whole
@@ -41,20 +53,19 @@ public class PatternComposer: NSObject {
   @objc public func parsePatternWithSound(hapticsData: PatternData, uri: String, volume: Float = 1, offset: Double = 0, start: Double = 0, duration: Double = 0, fromMs: Double = 0) {
     releaseCurrentPattern()
     let window = PatternSeek.soundWindow(offset: offset, start: start, duration: duration, from: fromMs)
-    let audioEvent = makeAudioEvent(
+    sound = makeSound(
       uri: uri,
       volume: volume,
       offset: window.offset,
       start: window.start,
       duration: window.duration
     )
-    parse(hapticsData: PatternSeek.pattern(hapticsData, from: fromMs), audioEvent: audioEvent)
+    parse(hapticsData: PatternSeek.pattern(hapticsData, from: fromMs))
   }
 
-  private func parse(hapticsData: PatternData, audioEvent: CHHapticEvent?) {
+  private func parse(hapticsData: PatternData) {
     discreteLine.reset()
     continuousLine.reset()
-    hasSound = audioEvent != nil
 
     let intensityCurveLine = continuousLine.intensityCurveLine
     let sharpnessCurveLine = continuousLine.sharpnessCurveLine
@@ -92,21 +103,16 @@ public class PatternComposer: NSObject {
         continuousPattern = pattern
         continuousPlayerId = engine.createPlayer(pattern: pattern)
       }
-
-      let discreteEvents = discreteLine.getEvents + (audioEvent.map { [$0] } ?? [])
-      if (!discreteEvents.isEmpty) {
-        let pattern = try CHHapticPattern(
-          events: discreteEvents,
-          parameters: []
-        )
-        discretePattern = pattern
-        discretePlayerId = engine.createPlayer(pattern: pattern)
-      }
     } catch {
       print("Error playing pattern: \(error.localizedDescription)")
     }
 
-    audioBuffer = hasSound ? nil : audioSimulator.parsePattern(from: hapticsData)
+    discreteHapticEvents = discreteLine.getEvents
+    registerSoundIfNeeded()
+    buildDiscretePlayer()
+
+    audioBuffer = sound == nil ? audioSimulator.parsePattern(from: hapticsData) : nil
+    simulatedAudioSource = sound == nil ? nil : hapticsData
   }
 
   public func playPattern(hapticsData: PatternData) {
@@ -114,7 +120,7 @@ public class PatternComposer: NSObject {
     self.play()
   }
 
-  private func makeAudioEvent(uri: String, volume: Float, offset: Double, start: Double = 0, duration: Double = 0) -> CHHapticEvent? {
+  private func makeSound(uri: String, volume: Float, offset: Double, start: Double, duration: Double) -> Sound? {
     guard let sourceURL = PatternComposer.resolveSoundURL(uri) else {
       print("Pulsar: could not resolve sound uri: \(uri)")
       return nil
@@ -126,13 +132,43 @@ public class PatternComposer: NSObject {
         url = windowed
       }
     }
-    guard let resourceID = engine.registerAudioResource(url: url) else { return nil }
-    audioResourceID = resourceID
+    return Sound(url: url, volume: volume, offset: offset)
+  }
+
+  /// Returns whether the sound was (re)registered, which makes the discrete pattern outdated.
+  @discardableResult
+  private func registerSoundIfNeeded() -> Bool {
+    guard let sound else { return false }
+    engine.prepareEngine()
+    guard engine.isEngineRunning, soundEngineGeneration != engine.engineGeneration else { return false }
+    soundEngineGeneration = engine.engineGeneration
+    audioResourceID = engine.registerAudioResource(url: sound.url)
+    return true
+  }
+
+  private func makeAudioEvent() -> CHHapticEvent? {
+    guard let sound, let audioResourceID else { return nil }
     return CHHapticEvent(
-      audioResourceID: resourceID,
-      parameters: [CHHapticEventParameter(parameterID: .audioVolume, value: volume)],
-      relativeTime: max(0, offset) / 1000.0
+      audioResourceID: audioResourceID,
+      parameters: [CHHapticEventParameter(parameterID: .audioVolume, value: sound.volume)],
+      relativeTime: max(0, sound.offset) / 1000.0
     )
+  }
+
+  private func buildDiscretePlayer() {
+    if let id = discretePlayerId { engine.removePlayer(id: id) }
+    discretePlayerId = nil
+    discretePattern = nil
+
+    let events = discreteHapticEvents + (makeAudioEvent().map { [$0] } ?? [])
+    guard !events.isEmpty else { return }
+    do {
+      let pattern = try CHHapticPattern(events: events, parameters: [])
+      discretePattern = pattern
+      discretePlayerId = engine.createPlayer(pattern: pattern)
+    } catch {
+      print("Error playing pattern: \(error.localizedDescription)")
+    }
   }
 
   static func sliceAudioToTempFile(_ sourceURL: URL, startMs: Double, durationMs: Double) -> URL? {
@@ -170,10 +206,13 @@ public class PatternComposer: NSObject {
     continuousPattern = nil
     discretePattern = nil
 
-    if let id = audioResourceID {
+    if let id = audioResourceID, soundEngineGeneration == engine.engineGeneration {
       engine.unregisterAudioResource(id)
-      audioResourceID = nil
     }
+    audioResourceID = nil
+    soundEngineGeneration = nil
+    sound = nil
+    discreteHapticEvents = []
     if let url = tempAudioURL {
       try? FileManager.default.removeItem(at: url)
       tempAudioURL = nil
@@ -181,9 +220,10 @@ public class PatternComposer: NSObject {
   }
 
   @objc public func play() {
-    if !hasSound {
-      audioSimulator.play(buffer: audioBuffer)
+    if registerSoundIfNeeded() {
+      buildDiscretePlayer()
     }
+    playSimulatedAudioIfNeeded()
     playLayer(playerId: &continuousPlayerId, pattern: continuousPattern)
     playLayer(playerId: &discretePlayerId, pattern: discretePattern)
   }
@@ -199,6 +239,15 @@ public class PatternComposer: NSObject {
   }
 
   @objc public func playAudioOnly() {
+    playSimulatedAudioIfNeeded()
+  }
+
+  private func playSimulatedAudioIfNeeded() {
+    guard audioResourceID == nil else { return }
+    if let data = simulatedAudioSource {
+      audioBuffer = audioSimulator.parsePattern(from: data)
+      simulatedAudioSource = nil
+    }
     audioSimulator.play(buffer: audioBuffer)
   }
 
@@ -221,6 +270,6 @@ public class PatternComposer: NSObject {
     stop()
     releaseCurrentPattern()
     audioBuffer = nil
-    hasSound = false
+    simulatedAudioSource = nil
   }
 }

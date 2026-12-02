@@ -3,6 +3,8 @@ package com.swmansion.pulsar.kmp.iosimpl.haptics
 import com.swmansion.pulsar.kmp.Pulsar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCAction
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.ref.WeakReference
 import platform.CoreHaptics.CHHapticAdvancedPatternPlayerProtocol
 import platform.CoreHaptics.CHHapticAudioResourceID
 import platform.CoreHaptics.CHHapticEngine
@@ -23,22 +25,62 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.darwin.NSObject
+import platform.posix.QOS_CLASS_USER_INITIATED
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_queue_attr_make_with_qos_class
+import platform.darwin.dispatch_queue_create
 import platform.objc.sel_registerName
 
-@OptIn(ExperimentalForeignApi::class)
-internal class IOSHapticEngineWrapper {
-    private var engine: CHHapticEngine? = null
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+internal class IOSHapticEngineWrapper(
+    private val createEngine: () -> HapticEngine = CoreHapticsEngine::create,
+    querySupportsHaptics: () -> Boolean = { CHHapticEngine.capabilitiesForHardware().supportsHaptics() },
+    queryIsAppActive: () -> Boolean = { UIApplication.sharedApplication.isActiveState() },
+) {
+    private var engine: HapticEngine? = null
     private var initialized = false
     var isHapticsEnabled: Boolean = true
         private set
-    private var isAppActive = UIApplication.sharedApplication.isActiveState()
+    private var isAppActive = queryIsAppActive()
     private val playerRegistry = mutableMapOf<Int, CHHapticPatternPlayerProtocol>()
     private val playerCreationOrder = mutableListOf<Int>()
     private var nextPlayerId = 0
     private var cachedRealtimePlayer: CHHapticAdvancedPatternPlayerProtocol? = null
     private val lifecycleObserver = IOSAppLifecycleObserver(this)
+
+    // Creating and starting an engine can block for seconds (e.g. when the haptic
+    // server is slow to answer), so it runs on this queue instead of the main thread.
+    private val engineQueue = dispatch_queue_create(
+        "com.swmansion.pulsar.engine",
+        dispatch_queue_attr_make_with_qos_class(null, QOS_CLASS_USER_INITIATED, 0),
+    )
+
+    // The start in flight, if any. Cleared on shutdown, so that a start which finishes
+    // afterwards is discarded.
+    private var pendingStart: PendingEngineStart? = null
+
+    // Set by a stop while starting: the engine is kept, but stopped once the start finishes,
+    // unless haptics are requested again before that.
+    private var isPendingStartCancelled = false
+
+    // Devices that fail to create an engine tend to fail every time, so a failed creation is
+    // retried only after something changes: activation, an engine reset or re-enabling haptics.
+    private var startFailed = false
+
+    // Bumped whenever audio resources registered earlier stop being valid (a new engine or a reset).
+    var engineGeneration = 0
+        private set
+
+    // Hardware support can't change while the app runs, so CoreHaptics is asked once.
+    private val supportsHaptics by lazy(querySupportsHaptics)
+    private var installedEngineId = 0
+
+    val isEngineRunning: Boolean
+        get() = initialized
+
+    private val runningEngine: HapticEngine?
+        get() = if (initialized) engine else null
 
     init {
         if (!isHapticsSupported()) {
@@ -54,43 +96,49 @@ internal class IOSHapticEngineWrapper {
         isHapticsEnabled = state
         if (!state) {
             stopHaptics()
-        } else if (canPlayHaptics() && !initialized) {
+        } else {
+            startFailed = false
             startEngine()
         }
     }
 
     fun stopHaptics() {
         clearPlayerState(stopPlayers = true)
-        runCatching { engine?.stopWithCompletionHandler(null) }
+        runCatching { engine?.stop() }
         initialized = false
+        isPendingStartCancelled = true
     }
 
     fun shutDownEngine() {
         stopHaptics()
         engine = null
+        pendingStart = null
     }
 
     fun createPlayer(pattern: CHHapticPattern?): Int? {
         if (!canPlayHaptics()) return null
         startEngine()
+        // While the engine is still starting, hand out an id without a player.
+        // playPlayer builds the player from the pattern on first play.
+        if (!initialized) return reservePlayerId()
         val player = buildPatternPlayer(pattern) ?: return null
         return registerPlayer(player)
     }
 
+    /**
+     * Returns null without waiting while the engine is still starting.
+     * The id is valid only while [engineGeneration] stays the same.
+     */
     fun registerAudioResource(url: NSURL): CHHapticAudioResourceID? {
         if (!canPlayHaptics()) return null
         startEngine()
-        // CoreHaptics binds this NSURL parameter as the forward-declared
-        // `objcnames.classes.NSURL`; both are the same ObjC class at runtime.
-        @Suppress("UNCHECKED_CAST", "CAST_NEVER_SUCCEEDS")
-        val id = runCatching {
-            engine?.registerAudioResource(url as objcnames.classes.NSURL, mapOf<Any?, Any?>(), null)
-        }.onFailure { log("Error registering audio resource: ${it.message}") }.getOrNull()
-        return if (id == null || id.toLong() == 0L) null else id
+        return runCatching { runningEngine?.registerAudioResource(url) }
+            .onFailure { log("Error registering audio resource: ${it.message}") }
+            .getOrNull()
     }
 
     fun unregisterAudioResource(id: CHHapticAudioResourceID) {
-        runCatching { engine?.unregisterAudioResource(id, null) }
+        runCatching { engine?.unregisterAudioResource(id) }
             .onFailure { log("Error unregistering audio resource: ${it.message}") }
     }
 
@@ -124,13 +172,18 @@ internal class IOSHapticEngineWrapper {
         playerCreationOrder.removeAll { it == id }
     }
 
+    /** Starts the engine in the background unless it is running or starting already. */
+    fun prepareEngine() {
+        startEngine()
+    }
+
     fun updatePlaybackAvailability(isActive: Boolean) {
         isAppActive = isActive
     }
 
     fun canPlayHaptics(): Boolean = isHapticsEnabled && isAppActive && isHapticsSupported()
 
-    fun isHapticsSupported(): Boolean = CHHapticEngine.capabilitiesForHardware().supportsHaptics()
+    fun isHapticsSupported(): Boolean = supportsHaptics
 
     private fun registerAppLifecycleObservers() {
         val center = NSNotificationCenter.defaultCenter
@@ -171,7 +224,8 @@ internal class IOSHapticEngineWrapper {
 
     fun appDidBecomeActive() {
         updatePlaybackAvailability(true)
-        engine = null
+        // Restart the existing engine: creating a new one can block for seconds.
+        startFailed = false
         startEngine()
     }
 
@@ -185,58 +239,107 @@ internal class IOSHapticEngineWrapper {
     }
 
     private fun startEngine() {
-        if (initialized || !canPlayHaptics()) return
-        runCatching {
-            createEngineIfNeeded()
-            engine?.startAndReturnError(null)
-            initialized = true
-        }.onFailure {
-            initialized = false
-            engine = null
-            log("Error starting engine: ${it.message}")
+        if (initialized || startFailed || !canPlayHaptics()) return
+        isPendingStartCancelled = false
+        if (pendingStart != null) return
+
+        val start = PendingEngineStart(engine, createEngine)
+        pendingStart = start
+        val wrapper = WeakReference(this)
+        dispatch_async(engineQueue) {
+            start.run()
+            dispatch_async(dispatch_get_main_queue()) {
+                val self = wrapper.get()
+                if (self == null) start.stopStartedEngine() else self.finishStartingEngine(start)
+            }
         }
     }
 
-    private fun createEngineIfNeeded() {
-        if (engine != null) return
-        engine = CHHapticEngine(andReturnError = null)
-        setupEngineHandlers()
+    private fun finishStartingEngine(start: PendingEngineStart) {
+        val result = start.result
+        if (start !== pendingStart || result == null) {
+            start.stopStartedEngine()
+            return
+        }
+
+        pendingStart = null
+        result.onSuccess { started ->
+            if (started !== engine) {
+                engine = started
+                engineGeneration += 1
+                setupEngineHandlers()
+            }
+            if (isPendingStartCancelled) {
+                runCatching { started.stop() }
+            } else {
+                initialized = true
+            }
+        }.onFailure {
+            log("Error starting engine: ${it.message}")
+            engine = null
+            if (start.createsEngine) {
+                startFailed = true
+            } else if (!isPendingStartCancelled) {
+                // The system may have destroyed the engine that failed to restart, so try a new one.
+                startEngine()
+            }
+        }
     }
 
     private fun setupEngineHandlers() {
         // CoreHaptics invokes these handlers from an internal background queue.
-        // Every other path through this object (public API on the RN module's
-        // main methodQueue, UIApplication.* notifications) mutates shared
-        // state — engine, initialized, playerRegistry, playerCreationOrder,
-        // cachedRealtimePlayer — on the main thread. Hop the handler bodies
-        // to main so a CoreHaptics-triggered callback cannot race with a
-        // concurrent createPlayer / playPlayer / stopHaptics and corrupt the
-        // player registry.
+        // Every other path through this object (public API on the main thread,
+        // UIApplication.* notifications) mutates shared state on the main thread.
+        // Hop the handler bodies to main so a CoreHaptics-triggered callback cannot
+        // race with a concurrent createPlayer / playPlayer / stopHaptics.
+        //
+        // Handlers of an engine that has since been dropped or replaced are ignored.
+        installedEngineId += 1
+        val engineId = installedEngineId
+        val wrapper = WeakReference(this)
+
         engine?.stoppedHandler = {
             dispatch_async(dispatch_get_main_queue()) {
-                initialized = false
-                clearPlayerState(stopPlayers = false)
+                val self = wrapper.get()
+                if (self != null && self.isInstalledEngine(engineId)) {
+                    self.initialized = false
+                    self.clearPlayerState(stopPlayers = false)
+                }
             }
         }
+
+        // After a reset, players and audio resources are gone, but the engine itself
+        // can be started again, which avoids creating a new one.
         engine?.resetHandler = {
             dispatch_async(dispatch_get_main_queue()) {
-                initialized = false
-                clearPlayerState(stopPlayers = false)
-                engine = null
+                val self = wrapper.get()
+                if (self != null && self.isInstalledEngine(engineId)) {
+                    self.initialized = false
+                    self.clearPlayerState(stopPlayers = false)
+                    self.engineGeneration += 1
+                    self.startFailed = false
+                    self.startEngine()
+                }
             }
         }
     }
 
+    private fun isInstalledEngine(engineId: Int): Boolean =
+        engine != null && installedEngineId == engineId
+
     private fun buildPatternPlayer(pattern: CHHapticPattern?): CHHapticPatternPlayerProtocol? {
-        val player = engine?.createPlayerWithPattern(
-            pattern ?: CHHapticPattern(events = emptyList<Any>(), parameters = emptyList<Any>(), error = null),
-            error = null,
-        )
+        val engine = runningEngine ?: return null
+        val player = runCatching {
+            engine.makePlayer(
+                pattern ?: CHHapticPattern(events = emptyList<Any>(), parameters = emptyList<Any>(), error = null),
+            )
+        }.getOrNull()
         if (player == null) log("Error making haptic player")
         return player
     }
 
     private fun makeRealtimePlayer(): CHHapticAdvancedPatternPlayerProtocol? {
+        val engine = runningEngine ?: return null
         val event = CHHapticEvent(
             eventType = CHHapticEventTypeHapticContinuous,
             parameters = listOf(
@@ -247,7 +350,7 @@ internal class IOSHapticEngineWrapper {
             duration = 100.0,
         )
         val pattern = CHHapticPattern(events = listOf(event), parameters = emptyList<Any>(), error = null)
-        val player = engine?.createAdvancedPlayerWithPattern(pattern, error = null)
+        val player = runCatching { engine.makeAdvancedPlayer(pattern) }.getOrNull()
         if (player == null) log("Error creating realtime player")
         return player
     }
@@ -264,11 +367,13 @@ internal class IOSHapticEngineWrapper {
 
     private fun registerPlayer(player: CHHapticPatternPlayerProtocol): Int {
         evictOldestPlayerIfNeeded()
-        val id = nextPlayerId++
+        val id = reservePlayerId()
         playerRegistry[id] = player
         playerCreationOrder += id
         return id
     }
+
+    private fun reservePlayerId(): Int = nextPlayerId++
 
     private fun registerRecreatedPlayer(player: CHHapticPatternPlayerProtocol, id: Int) {
         evictOldestPlayerIfNeeded()
@@ -291,6 +396,29 @@ internal class IOSHapticEngineWrapper {
     private fun stopPlayer(player: CHHapticPatternPlayerProtocol, errorPrefix: String) {
         runCatching { player.stopAtTime(0.0, null) }
             .onFailure { log("$errorPrefix: ${it.message}") }
+    }
+}
+
+/**
+ * Creates (if needed) and starts an engine on the engine queue. [result] is written
+ * there and read on main only from the block dispatched after [run] returns.
+ */
+private class PendingEngineStart(
+    private val engine: HapticEngine?,
+    private val createEngine: () -> HapticEngine,
+) {
+    var result: Result<HapticEngine>? = null
+        private set
+
+    val createsEngine: Boolean
+        get() = engine == null
+
+    fun run() {
+        result = runCatching { (engine ?: createEngine()).also { it.start() } }
+    }
+
+    fun stopStartedEngine() {
+        result?.getOrNull()?.let { runCatching { it.stop() } }
     }
 }
 

@@ -1,3 +1,6 @@
+[![Ad](https://swm-delivery.com/www/images/zone-gh-pulsar-1?n=1)](https://swm-delivery.com/www/delivery/ck-slug.php?zoneid=zone-gh-pulsar-1&n=1)
+[![Ad](https://swm-delivery.com/www/images/zone-gh-pulsar-2?n=1)](https://swm-delivery.com/www/delivery/ck-slug.php?zoneid=zone-gh-pulsar-2&n=1)
+[![Ad](https://swm-delivery.com/www/images/zone-gh-pulsar-3?n=1)](https://swm-delivery.com/www/delivery/ck-slug.php?zoneid=zone-gh-pulsar-3&n=1)
 <p align="center">
   <img src="https://github.com/software-mansion/pulsar/raw/main/docs/src/assets/og.png" alt="Pulsar - The haptics ecosystem" />
 </p>

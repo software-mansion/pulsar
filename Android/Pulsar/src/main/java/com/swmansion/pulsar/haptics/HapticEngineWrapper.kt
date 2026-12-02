@@ -11,7 +11,11 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.swmansion.pulsar.types.CompatibilityMode
 
-class HapticEngineWrapper(private val context: Context) {
+class HapticEngineWrapper internal constructor(
+    private val context: Context,
+    vendorHapticsProvider: () -> VendorHaptics?,
+) {
+    constructor(context: Context) : this(context, VendorHapticsPlayer::createIfAvailable)
 
     private val vibrationService = context.getSystemService(Vibrator::class.java)
     private val hasVibrationPermission: Boolean by lazy {
@@ -22,6 +26,9 @@ class HapticEngineWrapper(private val context: Context) {
     private var isHapticsEnabled = true
 
     private val hapticBuilder = HapticBuilder(this)
+    private val vendorHapticsLazy = lazy(vendorHapticsProvider)
+    private val vendorHaptics: VendorHaptics? by vendorHapticsLazy
+    private var simulatedMode = CompatibilityMode.ADVANCED_SUPPORT
 
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -41,13 +48,23 @@ class HapticEngineWrapper(private val context: Context) {
     }
 
     fun vibrate(vibrationEffect: VibrationEffect) {
-        if (!isHapticsEnabled) {
+        if (canVibrate()) {
+            vibrateUnchecked(vibrationEffect)
+        }
+    }
+
+    /** Plays [vendorPatternJson] on the OS vendor engine, or [fallback] when there is none or it fails. */
+    internal fun playPattern(vendorPatternJson: String?, fallback: VibrationEffect?) {
+        if (!canVibrate()) {
             return
         }
-        if (!hasVibrationPermission) {
-            Log.w(TAG, "Skipping vibration because android.permission.VIBRATE is not granted")
+        if (vendorPatternJson != null && vendorHaptics?.play(vendorPatternJson) == true) {
             return
         }
+        fallback?.let { vibrateUnchecked(it) }
+    }
+
+    private fun vibrateUnchecked(vibrationEffect: VibrationEffect) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 vibrationService.vibrate(vibrationEffect)
@@ -57,6 +74,22 @@ class HapticEngineWrapper(private val context: Context) {
         } else {
             Log.w(TAG, "Incompatible Android version. Minimal supported version is Android API 26")
         }
+    }
+
+    internal fun usesVendorHaptics(): Boolean =
+        simulatedMode == CompatibilityMode.ADVANCED_SUPPORT &&
+            getRealCompatibilityMode() == CompatibilityMode.LIMITED_SUPPORT &&
+            vendorHaptics != null
+
+    private fun canVibrate(): Boolean {
+        if (!isHapticsEnabled) {
+            return false
+        }
+        if (!hasVibrationPermission) {
+            Log.w(TAG, "Skipping vibration because android.permission.VIBRATE is not granted")
+            return false
+        }
+        return true
     }
 
     fun enableHaptics(state: Boolean) {
@@ -69,6 +102,9 @@ class HapticEngineWrapper(private val context: Context) {
     }
 
     fun stop() {
+        if (vendorHapticsLazy.isInitialized()) {
+            vendorHaptics?.stop()
+        }
         if (!initialized) {
             return
         }
@@ -137,6 +173,7 @@ class HapticEngineWrapper(private val context: Context) {
     }
 
     fun simulateCompatibilityMode(mode: CompatibilityMode) {
+        simulatedMode = mode
         hapticBuilder.simulateCompatibilityMode(mode)
     }
 
