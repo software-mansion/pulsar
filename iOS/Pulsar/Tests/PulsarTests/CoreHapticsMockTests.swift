@@ -85,7 +85,6 @@ struct CoreHapticsMockTests {
         #expect(recorder.playersCreated == 0)
 
         await waitUntil { engine.isEngineRunning }
-        composer.play()
         #expect(recorder.playersCreated == 2)
         #expect(recorder.playerStarts == 2)
         #expect(recorder.engineCallsOnMainThread == 0)
@@ -93,6 +92,163 @@ struct CoreHapticsMockTests {
         composer.play()
         #expect(recorder.playersCreated == 2)
         #expect(recorder.playerStarts == 4)
+    }
+
+    @Test func aPatternPlayedWhileTheEngineStartsAtLaunchPlaysOnceItRuns() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = backgroundLaunchedEngine()
+        recorder.startDelay = 0.1
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        composer.parsePattern(hapticsData: patternData)
+        composer.play()
+
+        await waitUntil { engine.isEngineRunning }
+        #expect(recorder.playersCreated == 2)
+        #expect(recorder.playerStarts == 2)
+        #expect(recorder.engineCallsOnMainThread == 0)
+    }
+
+    @Test func theFirstPlayAfterStoppingHapticsPlaysOnceTheEngineRestarts() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = await activeEngine()
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        composer.parsePattern(hapticsData: patternData)
+        engine.stopHaptics()
+        recorder.reset()
+
+        composer.play()
+        #expect(recorder.playerStarts == 0)
+
+        await waitUntil { engine.isEngineRunning }
+        #expect(recorder.playersCreated == 2)
+        #expect(recorder.playerStarts == 2)
+    }
+
+    @Test func theFirstPlayAfterReenablingHapticsPlaysOnceTheEngineRestarts() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = await activeEngine()
+        engine.enableHaptics(false)
+        engine.enableHaptics(true)
+        let pattern = makePattern()
+        if let id = engine.createPlayer(pattern: pattern) {
+            engine.playPlayer(id: id, pattern: pattern)
+        }
+
+        await waitUntil { engine.isEngineRunning }
+        #expect(recorder.playerStarts == 1)
+    }
+
+    @Test func stoppingHapticsWhileTheEngineStartsCancelsTheQueuedPlay() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = backgroundLaunchedEngine()
+        recorder.startDelay = 0.1
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        composer.parsePattern(hapticsData: patternData)
+        composer.play()
+        engine.stopHaptics()
+        engine.prepareEngine()
+
+        await waitUntil { engine.isEngineRunning }
+        #expect(engine.isEngineRunning)
+        #expect(recorder.playerStarts == 0)
+    }
+
+    @Test func disablingHapticsWhileTheEngineStartsCancelsTheQueuedPlay() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = backgroundLaunchedEngine()
+        recorder.startDelay = 0.1
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        composer.parsePattern(hapticsData: patternData)
+        composer.play()
+        engine.enableHaptics(false)
+        engine.enableHaptics(true)
+
+        await waitUntil { engine.isEngineRunning }
+        #expect(engine.isEngineRunning)
+        #expect(recorder.playerStarts == 0)
+    }
+
+    @Test func stoppingOrReparsingAComposerWhileTheEngineStartsCancelsItsQueuedPlay() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = backgroundLaunchedEngine()
+        recorder.startDelay = 0.1
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let stopped = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        stopped.parsePattern(hapticsData: patternData)
+        stopped.play()
+        stopped.stop()
+        let reparsed = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        reparsed.parsePattern(hapticsData: patternData)
+        reparsed.play()
+        reparsed.parsePattern(hapticsData: patternData)
+
+        await waitUntil { engine.isEngineRunning }
+        await settle()
+        #expect(engine.isEngineRunning)
+        #expect(recorder.playerStarts == 0)
+    }
+
+    @Test func aPlayQueuedForTooLongIsDropped() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+
+        let engine = backgroundLaunchedEngine()
+        engine.maxQueuedPlayDelay = 0.05
+        recorder.startDelay = 0.2
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        composer.parsePattern(hapticsData: patternData)
+        composer.play()
+
+        await waitUntil { engine.isEngineRunning }
+        #expect(engine.isEngineRunning)
+        #expect(recorder.playerStarts == 0)
+
+        composer.play()
+        #expect(recorder.playerStarts == 2)
+    }
+
+    @Test func aPlayQueuedForAStartThatFailsIsDropped() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+        let recorder = HapticMockRecorder.shared
+        recorder.startFailures = .max
+
+        let engine = await activeEngine(resetAfterWarmup: false, waitForStart: false)
+        let pattern = makePattern()
+        if let id = engine.createPlayer(pattern: pattern) {
+            engine.playPlayer(id: id, pattern: pattern)
+        }
+        await waitUntil { recorder.startCalls >= 1 }
+        await settle()
+
+        recorder.startFailures = 0
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await waitUntil { engine.isEngineRunning }
+        #expect(engine.isEngineRunning)
+        #expect(recorder.playerStarts == 0)
     }
 
     @Test func composerWithSoundParsedDuringABackgroundLaunchGetsItsSoundAndBothPlayers() async {
