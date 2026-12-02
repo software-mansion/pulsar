@@ -46,13 +46,13 @@ internal class FakeCoreHaptics {
     /** How many of the upcoming starts fail. */
     var startFailures = 0
 
-    fun wrapper(): IOSHapticEngineWrapper = IOSHapticEngineWrapper(
+    fun wrapper(isAppActive: Boolean = true): IOSHapticEngineWrapper = IOSHapticEngineWrapper(
         createEngine = ::createEngine,
         querySupportsHaptics = {
             hardwareSupportQueries += 1
             true
         },
-        queryIsAppActive = { true },
+        queryIsAppActive = { isAppActive },
     )
 
     private fun createEngine(): HapticEngine {

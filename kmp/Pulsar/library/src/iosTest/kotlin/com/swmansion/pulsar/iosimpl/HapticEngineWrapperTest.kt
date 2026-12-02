@@ -253,6 +253,39 @@ class HapticEngineWrapperTest {
     }
 
     @Test
+    fun aComposerParsedWhileInactiveCreatesItsPlayersOnPlay() {
+        val wrapper = haptics.wrapper(isAppActive = false)
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+        assertEquals(0, haptics.playersCreated)
+
+        post(UIApplicationDidBecomeActiveNotification)
+        waitUntil { wrapper.isEngineRunning }
+        composer.play()
+
+        assertEquals(2, haptics.playersCreated)
+        assertEquals(2, haptics.playerStarts)
+
+        composer.play()
+        assertEquals(2, haptics.playersCreated)
+        assertEquals(4, haptics.playerStarts)
+    }
+
+    @Test
+    fun playingWhileInactiveCreatesNoPlayers() {
+        val wrapper = haptics.wrapper(isAppActive = false)
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+
+        composer.play()
+        settle()
+
+        assertEquals(0, haptics.enginesCreated)
+        assertEquals(0, haptics.playersCreated)
+        assertEquals(0, haptics.playerStarts)
+    }
+
+    @Test
     fun aSoundIsRegisteredAgainAfterAnEngineReset() {
         val sound = makeSoundFile()
         val wrapper = runningWrapper()
