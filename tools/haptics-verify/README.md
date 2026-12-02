@@ -45,6 +45,16 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
    Exit code 1 when any haptic is `not-felt`, `dropped`, `partial`, `weak-match`, or a silent control is a
    `false-positive`. `--expect silent` inverts the check, for asserting that nothing vibrated.
 
+## Using it from another project
+
+`skill/verify-haptics/SKILL.md` teaches an agent driving argent how to run the whole check. Copy that
+directory into the other project's `.claude/skills/` and replace `<pulsar>` in it with the path to a Pulsar
+checkout.
+
+```sh
+cp -R <pulsar>/tools/haptics-verify/skill/verify-haptics <project>/.claude/skills/
+```
+
 ## Signal processing
 
 - At 100 Hz the actuator's vibration (~150–250 Hz) is aliased into wide-band sample-to-sample jitter.
