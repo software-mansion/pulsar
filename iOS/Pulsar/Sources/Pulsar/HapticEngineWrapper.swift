@@ -2,8 +2,11 @@ import Foundation
 import CoreHaptics
 import SwiftUI
 
+/// Must be used on the main thread, except `isHapticsSupported()`, which is safe from any thread.
+/// Hosts that receive calls on another thread (such as synchronous React Native methods, which run
+/// on the JavaScript thread) hop to the main queue before calling in.
 public final class HapticEngineWrapper: @unchecked Sendable {
-  // `@unchecked Sendable` is justified: all stored state is mutated only on
+  // `@unchecked Sendable` is justified: all mutable state is touched only on
   // the main thread (see `setupEngineHandlers()` comment for details). The
   // conformance lets us capture `self` into the main-actor closures used to
   // serialize CoreHaptics callbacks back onto the main thread.
@@ -32,8 +35,8 @@ public final class HapticEngineWrapper: @unchecked Sendable {
   // Bumped whenever audio resources registered earlier stop being valid (a new engine or a reset).
   private(set) var engineGeneration = 0
   // Hardware support can't change while the app runs, so CoreHaptics is asked once rather
-  // than on every haptic, from the main thread.
-  private lazy var supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
+  // than on every haptic. Immutable, so synchronous host methods can read it from any thread.
+  private let supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
   private var installedEngineID = 0
 
   public init() {}
@@ -49,6 +52,7 @@ public final class HapticEngineWrapper: @unchecked Sendable {
 public extension HapticEngineWrapper {
 
   func enableHaptics(_ state: Bool) {
+    assertMainThread()
     guard isHapticsEnabled != state else { return }
 
     isHapticsEnabled = state
@@ -63,6 +67,7 @@ public extension HapticEngineWrapper {
   }
 
   func stopHaptics() {
+    assertMainThread()
     clearPlayerState(stopPlayers: true)
     engine?.stop()
     initialized = false
@@ -70,12 +75,14 @@ public extension HapticEngineWrapper {
   }
 
   func shutDownEngine() {
+    assertMainThread()
     stopHaptics()
     engine = nil
     pendingStart = nil
   }
 
   func createPlayer(pattern: CHHapticPattern?) -> Int? {
+    assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
     guard canPlayHaptics() else { return nil }
 
@@ -91,6 +98,7 @@ public extension HapticEngineWrapper {
   /// Returns `nil` without waiting while the engine is still starting.
   /// The id is valid only while `engineGeneration` stays the same.
   func registerAudioResource(url: URL) -> CHHapticAudioResourceID? {
+    assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
     guard canPlayHaptics() else { return nil }
 
@@ -104,6 +112,7 @@ public extension HapticEngineWrapper {
   }
 
   func unregisterAudioResource(_ id: CHHapticAudioResourceID) {
+    assertMainThread()
     do {
       try engine?.unregisterAudioResource(id)
     } catch {
@@ -112,6 +121,7 @@ public extension HapticEngineWrapper {
   }
 
   func getRealtimePlayer() -> CHHapticAdvancedPatternPlayer? {
+    assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
     guard canPlayHaptics() else { return nil }
 
@@ -126,6 +136,7 @@ public extension HapticEngineWrapper {
   }
 
   func playPlayer(id: Int, pattern: CHHapticPattern? = nil) {
+    assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
     guard canPlayHaptics() else { return }
 
@@ -144,12 +155,14 @@ public extension HapticEngineWrapper {
   }
 
   func stopPlayer(id: Int) {
+    assertMainThread()
     guard let player = playerRegistry[id] else { return }
     stopPlayer(player, errorPrefix: "Error stopping player")
     unregisterPlayer(id)
   }
 
   func removePlayer(id: Int) {
+    assertMainThread()
     if let player = playerRegistry[id] {
       try? player.stop(atTime: 0)
     }
@@ -172,6 +185,7 @@ extension HapticEngineWrapper {
 
   /// Starts the engine in the background unless it is running or starting already.
   func prepareEngine() {
+    assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
     startEngine()
   }
@@ -186,6 +200,15 @@ extension HapticEngineWrapper {
 
   func isHapticsSupported() -> Bool {
     supportsHaptics
+  }
+}
+
+// MARK: - Threading
+
+private extension HapticEngineWrapper {
+
+  func assertMainThread(_ function: StaticString = #function) {
+    assert(Thread.isMainThread, "HapticEngineWrapper.\(function) must be called on the main thread")
   }
 }
 

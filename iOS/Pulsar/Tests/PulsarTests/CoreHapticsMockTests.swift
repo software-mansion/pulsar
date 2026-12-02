@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreHaptics
+import AVFAudio
 import UIKit
 @testable import Pulsar
 
@@ -583,5 +584,130 @@ struct CoreHapticsMockTests {
         composer.stop()
         #expect(!composer.isActive)
         #expect(HapticMockRecorder.shared.playerStops >= 1)
+    }
+
+    @Test func aPatternPreparedOffTheMainThreadCreatesItsPlayersOnlyWhenApplied() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+
+        let engine = await activeEngine()
+        nonisolated(unsafe) let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        let data = PatternData(line: [[[0, 1.0], [100, 0.0]], [[0, 0.5]]], bar: [[0, 1.0, 0.3]])
+
+        nonisolated(unsafe) let prepared = await Task.detached { composer.prepare(hapticsData: data) }.value
+        #expect(HapticMockRecorder.shared.playersCreated == 0)
+
+        composer.apply(prepared)
+        #expect(HapticMockRecorder.shared.playersCreated == 2)
+
+        composer.play()
+        #expect(HapticMockRecorder.shared.playerStarts == 2)
+    }
+
+    /// Mirrors the React Native module: synchronous methods prepare patterns on the JavaScript
+    /// thread and queue `apply` on main, while the app lifecycle stops and restarts the engine.
+    @Test func preparingPatternsOffTheMainThreadDoesNotRaceTheEngineLifecycle() async {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+
+        let engine = await activeEngine()
+        let audioSimulator = AudioSimulator()
+        let data = PatternData(line: [[[0, 1.0], [100, 0.0]], [[0, 0.5]]], bar: [[0, 1.0, 0.3], [50, 0.5, 0.5]])
+        let sound = makeSoundFile()
+        defer { try? FileManager.default.removeItem(at: sound) }
+        // Retained like the module's registry does, so the composers are released on main.
+        let applied = AppliedComposers()
+
+        let javaScriptThread = Thread {
+            for index in 0..<200 {
+                let composer = PatternComposer(engine: engine, audioSimulator: audioSimulator)
+                nonisolated(unsafe) let prepared = index.isMultiple(of: 2)
+                    ? composer.prepare(hapticsData: data)
+                    : composer.prepareWithSound(hapticsData: data, uri: sound.path)
+                nonisolated(unsafe) let unsafeComposer = composer
+                DispatchQueue.main.async {
+                    unsafeComposer.apply(prepared)
+                    unsafeComposer.play()
+                    applied.append(unsafeComposer)
+                }
+            }
+        }
+        javaScriptThread.start()
+
+        let deadline = Date().addingTimeInterval(10)
+        while applied.count < 200 && Date() < deadline {
+            engine.stopHaptics()
+            engine.prepareEngine()
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(applied.count == 200)
+    }
+
+    @Test func aPreparedPatternThatIsNeverAppliedRemovesItsTrimmedSound() async throws {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+
+        let engine = await activeEngine()
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        let source = try makeAudioFile()
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        var prepared: PreparedPattern? = composer.prepareWithSound(hapticsData: patternData, uri: source.path, start: 10, duration: 50)
+        let trimmed = try #require(prepared?.tempAudioURL)
+        #expect(FileManager.default.fileExists(atPath: trimmed.path))
+
+        prepared = nil
+        #expect(!FileManager.default.fileExists(atPath: trimmed.path))
+    }
+
+    @Test func applyingAnotherPatternUnregistersTheSoundBeforeRemovingItsTrimmedFile() async throws {
+        CoreHapticsMock.install()
+        defer { CoreHapticsMock.uninstall() }
+
+        let engine = await activeEngine()
+        let composer = PatternComposer(engine: engine, audioSimulator: AudioSimulator())
+        let source = try makeAudioFile()
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        let trimmed = try #require(applyTrimmedSound(from: source, to: composer))
+        #expect(HapticMockRecorder.shared.registeredAudioURLs == [trimmed])
+        #expect(FileManager.default.fileExists(atPath: trimmed.path))
+
+        composer.apply(composer.prepare(hapticsData: patternData))
+        #expect(HapticMockRecorder.shared.unregisteredAudioResources.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: trimmed.path))
+    }
+
+    private func applyTrimmedSound(from source: URL, to composer: PatternComposer) -> URL? {
+        let prepared = composer.prepareWithSound(hapticsData: patternData, uri: source.path, start: 10, duration: 50)
+        composer.apply(prepared)
+        return prepared.tempAudioURL
+    }
+
+    private func makeAudioFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pulsar-mock-\(UUID().uuidString).caf")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_820))
+        buffer.frameLength = 8_820
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: buffer)
+        return url
+    }
+}
+
+private final class AppliedComposers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var composers: [PatternComposer] = []
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return composers.count
+    }
+
+    func append(_ composer: PatternComposer) {
+        lock.lock()
+        composers.append(composer)
+        lock.unlock()
     }
 }

@@ -28,6 +28,11 @@ All notable changes to the Pulsar iOS SDK are documented here.
   are re-enabled, instead of on every haptic. An existing engine that fails to restart is replaced with a new one.
 - The engine is restarted, not recreated, when the app becomes active and after an engine reset, and sounds are
   registered again after a reset.
+- React Native: parsing a pattern no longer crashes with `EXC_BAD_ACCESS` in the engine wrapper's player registry
+  (#305). Synchronous methods run on the JavaScript thread, so `PatternComposer` now prepares a pattern there
+  (`prepare` / `prepareWithSound`, safe on any thread) and creates its players on the main thread (`apply`), without
+  blocking either thread. The rest of `PatternComposer` and `HapticEngineWrapper` are main-thread only, and the
+  wrapper now asserts it in debug builds.
 
 ### Changed (CocoaPods only — breaking)
 
