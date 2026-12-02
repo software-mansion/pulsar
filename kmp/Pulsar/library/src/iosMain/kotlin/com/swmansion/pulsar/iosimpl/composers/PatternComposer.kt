@@ -247,8 +247,16 @@ internal class IOSPatternComposerHandle(
     override fun play() {
         if (registerSoundIfNeeded()) buildDiscretePlayer()
         playSimulatedAudioIfNeeded()
-        continuousPlayerId?.let { engine.playPlayer(it, continuousPattern) }
-        discretePlayerId?.let { engine.playPlayer(it, discretePattern) }
+        continuousPlayerId = playLayer(continuousPlayerId, continuousPattern)
+        discretePlayerId = playLayer(discretePlayerId, discretePattern)
+    }
+
+    /** Parsing creates no players while the app is inactive, so a layer parsed then gets its player here. */
+    private fun playLayer(playerId: Int?, pattern: CHHapticPattern?): Int? {
+        pattern ?: return playerId
+        val id = playerId ?: engine.createPlayer(pattern) ?: return null
+        engine.playPlayer(id, pattern)
+        return id
     }
 
     override fun playAudioOnly() {

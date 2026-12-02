@@ -1,0 +1,13 @@
+# Changelog
+
+All notable changes to the Pulsar Kotlin Multiplatform library are documented here.
+
+## Unreleased
+
+### Fixed
+
+- **iOS: a pattern parsed while the app was inactive stayed silent until relaunch.** The pattern composer only created
+  its players at parse time, which is skipped while the app isn't active (a background launch, or mid-resign), and
+  `play()` never retried. `play()` now creates any missing player.
+- **iOS: the haptic engine is created and started off the main thread** (#315), so a slow haptic server no longer
+  blocks the UI, and the engine is restarted instead of recreated on activation.
