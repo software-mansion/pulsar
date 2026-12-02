@@ -19,6 +19,7 @@ import platform.Foundation.NSLog
 import platform.Foundation.NSURL
 import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSProcessInfo
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
@@ -76,6 +77,14 @@ internal class IOSHapticEngineWrapper(
     private val supportsHaptics by lazy(querySupportsHaptics)
     private var installedEngineId = 0
 
+    // Plays requested while the engine starts, started once it runs. Stopping haptics, the
+    // player or a failed start drops them.
+    private val queuedPlays = mutableListOf<QueuedPlay>()
+
+    // A queued play that would start later than this (in seconds) after it was requested is
+    // dropped instead: a haptic that lags its trigger by more than this no longer reads as feedback for it.
+    var maxQueuedPlayDelay: Double = 1.0
+
     val isEngineRunning: Boolean
         get() = initialized
 
@@ -119,7 +128,7 @@ internal class IOSHapticEngineWrapper(
         if (!canPlayHaptics()) return null
         startEngine()
         // While the engine is still starting, hand out an id without a player.
-        // playPlayer builds the player from the pattern on first play.
+        // playPlayer builds the player from the pattern once the engine runs.
         if (!initialized) return reservePlayerId()
         val player = buildPatternPlayer(pattern) ?: return null
         return registerPlayer(player)
@@ -157,16 +166,22 @@ internal class IOSHapticEngineWrapper(
         }
         pattern ?: return
         startEngine()
+        if (!initialized) {
+            queuePlayUntilEngineStarts(id, pattern)
+            return
+        }
         val player = buildPatternPlayer(pattern) ?: return
         registerRecreatedPlayer(player, id)
         startPlayer(player, "Error starting recreated player")
     }
 
     fun stopPlayer(id: Int) {
+        dropQueuedPlay(id)
         playerRegistry[id]?.let { stopPlayer(it, "Error stopping player") }
     }
 
     fun removePlayer(id: Int) {
+        dropQueuedPlay(id)
         runCatching { playerRegistry[id]?.stopAtTime(0.0, null) }
         playerRegistry.remove(id)
         playerCreationOrder.removeAll { it == id }
@@ -273,12 +288,14 @@ internal class IOSHapticEngineWrapper(
                 runCatching { started.stop() }
             } else {
                 initialized = true
+                startQueuedPlays()
             }
         }.onFailure {
             log("Error starting engine: ${it.message}")
             engine = null
             if (start.createsEngine) {
                 startFailed = true
+                queuedPlays.clear()
             } else if (!isPendingStartCancelled) {
                 // The system may have destroyed the engine that failed to restart, so try a new one.
                 startEngine()
@@ -363,6 +380,7 @@ internal class IOSHapticEngineWrapper(
         playerRegistry.clear()
         playerCreationOrder.clear()
         cachedRealtimePlayer = null
+        queuedPlays.clear()
     }
 
     private fun registerPlayer(player: CHHapticPatternPlayerProtocol): Int {
@@ -397,7 +415,37 @@ internal class IOSHapticEngineWrapper(
         runCatching { player.stopAtTime(0.0, null) }
             .onFailure { log("$errorPrefix: ${it.message}") }
     }
+
+    private fun queuePlayUntilEngineStarts(id: Int, pattern: CHHapticPattern) {
+        if (pendingStart == null) return
+        dropQueuedPlay(id)
+        queuedPlays += QueuedPlay(id, pattern, requestedAt = uptimeSeconds())
+    }
+
+    private fun dropQueuedPlay(id: Int) {
+        queuedPlays.removeAll { it.id == id }
+    }
+
+    private fun startQueuedPlays() {
+        val plays = queuedPlays.toList()
+        queuedPlays.clear()
+        val now = uptimeSeconds()
+        for (play in plays) {
+            val delay = now - play.requestedAt
+            if (delay > maxQueuedPlayDelay) {
+                log("dropped a haptic requested ${(delay * 1000).toInt()} ms before the engine started")
+                continue
+            }
+            val player = buildPatternPlayer(play.pattern) ?: continue
+            registerRecreatedPlayer(player, play.id)
+            startPlayer(player, "Error starting queued player")
+        }
+    }
+
+    private fun uptimeSeconds(): Double = NSProcessInfo.processInfo.systemUptime
 }
+
+private class QueuedPlay(val id: Int, val pattern: CHHapticPattern, val requestedAt: Double)
 
 /**
  * Creates (if needed) and starts an engine on the engine queue. [result] is written

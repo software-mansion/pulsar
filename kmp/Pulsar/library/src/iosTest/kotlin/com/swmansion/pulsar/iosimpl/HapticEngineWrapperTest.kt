@@ -286,6 +286,154 @@ class HapticEngineWrapperTest {
     }
 
     @Test
+    fun aPatternPlayedWhileTheEngineStartsAtLaunchPlaysOnceItRuns() {
+        haptics.startDelaySeconds = 0.1
+        val wrapper = haptics.wrapper()
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+        composer.play()
+        assertEquals(0, haptics.playerStarts)
+
+        waitUntil { wrapper.isEngineRunning }
+        assertEquals(2, haptics.playersCreated)
+        assertEquals(2, haptics.playerStarts)
+        assertEquals(0, haptics.engineCallsOnMainThread)
+
+        composer.play()
+        assertEquals(2, haptics.playersCreated)
+        assertEquals(4, haptics.playerStarts)
+    }
+
+    @Test
+    fun theFirstPlayAfterStoppingHapticsPlaysOnceTheEngineRestarts() {
+        val wrapper = runningWrapper()
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+        wrapper.stopHaptics()
+
+        composer.play()
+        assertFalse(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+
+        waitUntil { wrapper.isEngineRunning }
+        assertEquals(2, haptics.playerStarts)
+    }
+
+    @Test
+    fun theFirstPlayAfterReenablingHapticsPlaysOnceTheEngineRestarts() {
+        val wrapper = runningWrapper()
+        wrapper.enableHaptics(false)
+        wrapper.enableHaptics(true)
+        val pattern = makePattern()
+        wrapper.createPlayer(pattern)?.let { wrapper.playPlayer(it, pattern) }
+
+        waitUntil { wrapper.isEngineRunning }
+        assertEquals(1, haptics.playerStarts)
+    }
+
+    @Test
+    fun stoppingHapticsWhileTheEngineStartsCancelsTheQueuedPlay() {
+        haptics.startDelaySeconds = 0.1
+        val wrapper = haptics.wrapper()
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+        composer.play()
+        wrapper.stopHaptics()
+        wrapper.prepareEngine()
+
+        waitUntil { wrapper.isEngineRunning }
+        assertTrue(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+    }
+
+    @Test
+    fun disablingHapticsWhileTheEngineStartsCancelsTheQueuedPlay() {
+        haptics.startDelaySeconds = 0.1
+        val wrapper = haptics.wrapper()
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+        composer.play()
+        wrapper.enableHaptics(false)
+        wrapper.enableHaptics(true)
+
+        waitUntil { wrapper.isEngineRunning }
+        assertTrue(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+    }
+
+    @Test
+    fun anEngineStopWhileItRestartsCancelsTheQueuedPlay() {
+        val wrapper = runningWrapper()
+        val pattern = makePattern()
+        val id = assertNotNull(wrapper.createPlayer(pattern))
+        haptics.startDelaySeconds = 0.1
+        wrapper.stopHaptics()
+        wrapper.playPlayer(id, pattern)
+        haptics.engines.last().stoppedHandler?.invoke()
+
+        waitUntil { wrapper.isEngineRunning }
+        settle()
+        assertTrue(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+    }
+
+    @Test
+    fun stoppingOrReparsingAComposerWhileTheEngineStartsCancelsItsQueuedPlay() {
+        haptics.startDelaySeconds = 0.1
+        val wrapper = haptics.wrapper()
+        val stopped = IOSPatternComposerHandle(wrapper)
+        stopped.parsePattern(patternData, 0L)
+        stopped.play()
+        stopped.stop()
+        val reparsed = IOSPatternComposerHandle(wrapper)
+        reparsed.parsePattern(patternData, 0L)
+        reparsed.play()
+        reparsed.parsePattern(patternData, 0L)
+        val disposed = IOSPatternComposerHandle(wrapper)
+        disposed.parsePattern(patternData, 0L)
+        disposed.play()
+        disposed.dispose()
+
+        waitUntil { wrapper.isEngineRunning }
+        settle()
+        assertTrue(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+    }
+
+    @Test
+    fun aPlayQueuedForTooLongIsDropped() {
+        haptics.startDelaySeconds = 0.2
+        val wrapper = haptics.wrapper()
+        wrapper.maxQueuedPlayDelay = 0.05
+        val composer = IOSPatternComposerHandle(wrapper)
+        composer.parsePattern(patternData, 0L)
+        composer.play()
+
+        waitUntil { wrapper.isEngineRunning }
+        assertTrue(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+
+        composer.play()
+        assertEquals(2, haptics.playerStarts)
+    }
+
+    @Test
+    fun aPlayQueuedForAStartThatFailsIsDropped() {
+        haptics.startFailures = Int.MAX_VALUE
+        val wrapper = haptics.wrapper()
+        val pattern = makePattern()
+        wrapper.createPlayer(pattern)?.let { wrapper.playPlayer(it, pattern) }
+        waitUntil { haptics.startCalls >= 1 }
+        settle()
+
+        haptics.startFailures = 0
+        post(UIApplicationDidBecomeActiveNotification)
+        waitUntil { wrapper.isEngineRunning }
+        assertTrue(wrapper.isEngineRunning)
+        assertEquals(0, haptics.playerStarts)
+    }
+
+    @Test
     fun aSoundIsRegisteredAgainAfterAnEngineReset() {
         val sound = makeSoundFile()
         val wrapper = runningWrapper()
