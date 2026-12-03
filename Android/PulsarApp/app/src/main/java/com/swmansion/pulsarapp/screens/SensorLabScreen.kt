@@ -67,6 +67,7 @@ fun SensorLabScreen(pulsar: Pulsar?) {
         Button(onClick = { run { calibration() } }, enabled = !running) { Text("Run calibration") }
         Button(onClick = { run { sweep() } }, enabled = !running) { Text("Run amplitude sweep") }
         Button(onClick = { run { softSweep() } }, enabled = !running) { Text("Run soft sweep") }
+        Button(onClick = { run { orientationCheck() } }, enabled = !running) { Text("Run orientation check") }
     }
 }
 
@@ -167,13 +168,29 @@ class SensorLab(
 
     suspend fun softSweep() {
         val trials = (List(3) { softRepetition() }.flatten() + List(30) { SoftTrial.Silent }).shuffled(Random(319))
+        play(trials)
+    }
+
+    /** A short mix of presets, soft haptics and silence, to repeat with the phone in each orientation. */
+    suspend fun orientationCheck() {
+        SensorCapture.note("orientation-check")
+        val sharpnesses = listOf(0f, 0.5f, 1f)
+        val trials =
+            presets.map { SoftTrial.Preset(it.first, it.second) } +
+                listOf(0.2f, 0.3f).flatMap { a -> sharpnesses.map { SoftTrial.Tap(a, it) } } +
+                listOf(0.15f, 0.3f).flatMap { a -> sharpnesses.map { SoftTrial.Continuous(a, it) } } +
+                List(8) { SoftTrial.Silent }
+        play(trials.shuffled(Random(7)))
+    }
+
+    private suspend fun play(trials: List<SoftTrial>) {
         val composer = pulsar.getRealtimeComposer()
         val library = pulsar.getPresets()
         report("Warm-up")
         composer.playDiscrete(1f, 0.5f)
         pause(2.0)
         trials.forEachIndexed { index, trial ->
-            report("Soft ${index + 1}/${trials.size}")
+            report("Trial ${index + 1}/${trials.size}")
             when (trial) {
                 is SoftTrial.Continuous -> {
                     SensorCapture.note("soft continuous ${trial.amplitude} ${trial.sharpness}")

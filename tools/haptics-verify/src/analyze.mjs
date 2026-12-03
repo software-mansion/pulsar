@@ -1,5 +1,5 @@
 import { expectedEnvelope, patternDurationMs } from './expected.mjs';
-import { STEP_MS, pearson, percentile, resample, responseWeightedLevel, vibrationLevel } from './signal.mjs';
+import { STEP_MS, median, pearson, percentile, resample, responseWeightedLevel, vibrationLevel } from './signal.mjs';
 
 // Weak Android actuators (ERMs) spin up much more slowly than an iPhone's Taptic Engine.
 const MAX_LATENCY_MS = { ios: 150, android: 250 };
@@ -9,6 +9,9 @@ const DETECTABLE_RESPONSE = 0.35;
 const MATCH_CORRELATION = 0.4;
 const MATCH_COVERAGE = 0.6;
 const NULL_TRIALS = 100;
+const BASELINE_S = 0.8;
+const MIN_IN_PLACE_TRIALS = 40;
+const MIN_POOLED_QUIET_S = 3;
 const REALTIME_SESSION_GAP_S = 1;
 const MAX_P_DETECTED = 0.05;
 
@@ -30,20 +33,27 @@ export function analyzeCapture(capture) {
   // looking twice doesn't make chance vibrations look significant.
   const views = [responseWeightedLevel(capture, isQuiet, playWindows), vibrationLevel(capture, isQuiet)].map((signal) => {
     const quietLevels = signal.level.filter((_, i) => isQuiet(signal.times[i]));
-    return { signal, threshold: Math.max(6, percentile(quietLevels, 0.8) + 3) };
+    return { signal, quiet: pooledQuiet(signal, quietLevels), threshold: Math.max(6, percentile(quietLevels, 0.8) + 3) };
   });
+  const quietSeconds = Math.min(...views.map((v) => v.quiet.level.length * v.quiet.stepS));
   const quietStarts = findQuietStarts(views[0].signal.times, isQuiet);
 
   const results = plays.map((play, index) => {
     const windowEnd = Math.min(play.t + (play.durationMs + maxLatencyMs + 200) / 1000, plays[index + 1]?.t ?? Infinity);
     const sdk = sdkOutcome(capture.events, play, windowEnd);
-    const nullStarts = quietStarts
+    const windowS = windowEnd - play.t;
+    const inPlace = quietStarts
       .filter((t) => isQuietSpan(t, play.durationMs, isQuiet) && Math.abs(t - play.t) > 1)
       .slice(0, NULL_TRIALS);
-    const perView = views.map(({ signal, threshold }) => ({
-      metrics: measure(play.pattern, play.t, windowEnd, sdk.stoppedAtMs, signal, threshold, platform),
-      nulls: nullStarts.map((t) => measure(play.pattern, t, t + (windowEnd - play.t), sdk.stoppedAtMs, signal, threshold, platform)),
-    }));
+    const pooled = inPlace.length >= MIN_IN_PLACE_TRIALS ? [] : spreadStarts(quietSeconds, NULL_TRIALS - inPlace.length);
+    const perView = views.map(({ signal, quiet, threshold }) => {
+      const trial = (source) => (t) => measure(play.pattern, t, t + windowS, sdk.stoppedAtMs, source, threshold, platform);
+      const loop = pooled.length ? loopedQuiet(quiet, quietSeconds + BASELINE_S + windowS + 1) : null;
+      return {
+        metrics: measure(play.pattern, play.t, windowEnd, sdk.stoppedAtMs, signal, threshold, platform),
+        nulls: [...inPlace.map(trial(signal)), ...pooled.map(trial(loop))],
+      };
+    });
     const significance = (key) => maxStatisticPValue(perView, key);
     const { best } = significance('score');
     return describe(play, perView[best].metrics, sdk, significance('score').p, significance('energy').p);
@@ -169,8 +179,29 @@ function findQuietStarts(times, isQuiet) {
 }
 
 function isQuietSpan(t, durationMs, isQuiet) {
-  for (let x = t - 0.8; x <= t + durationMs / 1000 + 0.4; x += 0.1) if (!isQuiet(x)) return false;
+  for (let x = t - BASELINE_S; x <= t + durationMs / 1000 + 0.4; x += 0.1) if (!isQuiet(x)) return false;
   return true;
+}
+
+/**
+ * The quiet parts of a view joined end to end into a loop. A capture busy with haptics may have too few
+ * quiet stretches as long as a pattern; null trials are then topped up from this loop, which fits a trial
+ * of any length.
+ */
+function pooledQuiet(signal, quietLevels) {
+  const stepS = median(signal.times.slice(1, 200).map((t, i) => t - signal.times[i])) || 0.01;
+  return { stepS, level: quietLevels };
+}
+
+function loopedQuiet({ stepS, level }, seconds) {
+  const length = Math.ceil(seconds / stepS);
+  const looped = Array.from({ length }, (_, i) => level[i % level.length]);
+  return { times: looped.map((_, i) => i * stepS), level: looped };
+}
+
+function spreadStarts(quietSeconds, count) {
+  if (quietSeconds < MIN_POOLED_QUIET_S) return [];
+  return Array.from({ length: count }, (_, i) => BASELINE_S + (quietSeconds * i) / count);
 }
 
 function measure(pattern, start, end, stoppedAtMs, signal, globalThreshold, platform) {
@@ -178,7 +209,7 @@ function measure(pattern, start, end, stoppedAtMs, signal, globalThreshold, plat
   const fullExpected = expectedEnvelope(pattern, STEP_MS, platform);
   const expected = stoppedAtMs == null ? fullExpected : fullExpected.slice(0, Math.ceil(stoppedAtMs / STEP_MS));
   const measured = resample(signal, start, Math.max(1, Math.round(((end - start) * 1000) / STEP_MS)));
-  const baseline = resample(signal, start - 0.8, 78);
+  const baseline = resample(signal, start - BASELINE_S, 78);
   const threshold = Math.max(globalThreshold, percentile(baseline, 0.9) + 2);
   const strongResponse = Math.max(0.15, 0.5 * Math.max(0, ...expected));
 

@@ -120,3 +120,9 @@ test('repeated plays of one haptic are combined into one verdict', () => {
   const report = analyzeCapture(synthesize(quietSession({})));
   assert.deepEqual(report.aggregates.map(({ label, plays, felt }) => ({ label, plays, felt })), [{ label: 'Hammer', plays: 3, felt: true }]);
 });
+
+test('a long haptic is still confirmed in a capture with no quiet stretch as long as it', () => {
+  const drone = { amplitude: [[0, 0.8], [3000, 0.8]], frequency: [[0, 0.5], [3000, 0.5]], discrete: [] };
+  const script = Array.from({ length: 6 }, (_, i) => ({ t: 3 + 4 * i, label: 'Drone', pattern: drone }));
+  assert.deepEqual(verdicts(script), Array(6).fill('played'));
+});
