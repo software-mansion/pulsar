@@ -63,7 +63,6 @@ class HapticEngineWrapper internal constructor(
             return
         }
         if (vendorPatternJson != null && vendorHaptics?.play(vendorPatternJson) == true) {
-            SensorCapture.mark("player-started") { mapOf("engine" to "vendor") }
             return
         }
         if (fallback == null) {
@@ -77,7 +76,6 @@ class HapticEngineWrapper internal constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 vibrationService.vibrate(vibrationEffect)
-                SensorCapture.mark("player-started")
             } catch (securityException: SecurityException) {
                 Log.w(TAG, "Skipping vibration because the app cannot use the vibrator", securityException)
                 SensorCapture.mark("player-start-failed") { mapOf("error" to securityException.message) }

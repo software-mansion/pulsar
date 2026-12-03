@@ -14,16 +14,6 @@ export const percentile = (values, p) => {
 
 const db = (power) => 10 * Math.log10(Math.max(power, 1e-12));
 
-/**
- * Turns raw sensor samples into one vibration level per sample, in dB over the quiet noise floor.
- *
- * At ~100 Hz the actuator's vibration (150–250 Hz) is aliased, so it shows up as wide-band
- * sample-to-sample jitter rather than at its own frequency. The first difference keeps that jitter
- * and drops slow motion (gravity, the phone being moved). Each gyroscope axis is normalized by its
- * own quiet noise and the three are summed with equal weight: which axis the actuator shakes most
- * depends on sharpness and on taps versus sustained vibration, so favouring the strongest axis loses
- * soft haptics. The accelerometer adds more noise than signal and is used only without a gyroscope.
- */
 export function vibrationLevel(capture, isQuiet) {
   const samples = capture.gyro.length >= 3 ? capture.gyro : capture.accelerometer;
   const sensor = samples === capture.gyro ? 'gyro' : 'accelerometer';
@@ -46,11 +36,6 @@ export function vibrationLevel(capture, isQuiet) {
   };
 }
 
-/**
- * Like `vibrationLevel`, but each axis of both sensors is weighted by how much it responded to the
- * haptics in this capture. That concentrates on the actuator's main axis, which suits strong and
- * transient-heavy patterns better than the equal mix.
- */
 export function responseWeightedLevel(capture, isQuiet, playWindows) {
   const series = [];
   for (const [sensor, samples] of [['gyro', capture.gyro], ['accelerometer', capture.accelerometer]]) {
@@ -104,7 +89,6 @@ function nearestIndex(sorted, t) {
   return lo > 0 && t - sorted[lo - 1] < sorted[lo] - t ? lo - 1 : lo;
 }
 
-/** Samples `level` on a regular grid starting at `start` seconds. */
 export function resample(signal, start, count) {
   const out = [];
   let j = 0;

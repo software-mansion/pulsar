@@ -1,15 +1,10 @@
 export const TRANSIENT_MS = 40;
 
-// Intensity below which the motion sensors stop seeing the actuator, by sharpness, measured with the
-// Sensor Lab amplitude sweep on one phone per platform.
-const FLOORS = {
-  // iPhone 14: low sharpness (a low actuator frequency) is attenuated most, and a 40 ms transient needs
-  // more intensity than a sustained vibration.
+const SENSITIVITY_FLOORS = {
   ios: {
     continuous: [[0, 0.4], [0.5, 0.2], [1, 0.15]],
     transient: [[0, 0.45], [0.5, 0.45], [1, 0.3]],
   },
-  // Pixel 10: its sensors see almost the whole range, sharp transients best.
   android: {
     continuous: [[0, 0.05], [0.5, 0.1], [1, 0.15]],
     transient: [[0, 0.2], [0.5, 0.15], [1, 0.05]],
@@ -39,9 +34,8 @@ function response(intensity, floor) {
   return Math.min(1, Math.max(0, (intensity - floor) / (1 - floor)));
 }
 
-/** How strongly the motion sensors are expected to respond at `t` ms, from 0 (not at all) to 1. */
 export function responseAt(pattern, t, platform = 'ios') {
-  const floors = FLOORS[platform];
+  const floors = SENSITIVITY_FLOORS[platform];
   const sharpness = interpolate(pattern.frequency, Math.min(t, pattern.frequency.at(-1)?.[0] ?? 0), 0.5);
   let value = response(interpolate(pattern.amplitude, t), interpolate(floors.continuous, sharpness));
   for (const [time, amplitude, transientSharpness] of pattern.discrete) {

@@ -25,7 +25,7 @@ and the app's build settings.
      so relaunch if the app was already running.
    - Android:
      `node <pulsar>/tools/haptics-verify/src/cli.mjs enable --platform android [--device <serial>]`.
-     It is picked up within ~2 s while haptics play, with no relaunch.
+     Then relaunch the app (argent `restart-app`): the switch is read once per process.
 2. **Keep the phone still,** lying on a desk. Leave ~1 s without haptics before each one and a few idle seconds
    somewhere in the run: the quiet stretches are what the analysis compares against.
 3. **Drive the flow with argent as usual** (`gesture-tap`, `run-sequence`, `await-ui-element`, …).

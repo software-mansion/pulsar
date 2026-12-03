@@ -19,11 +19,7 @@ function random(seed) {
   };
 }
 
-/**
- * Builds a capture like the SDK writes: gyro noise at 100 Hz, plus aliased actuator jitter that follows
- * each scripted haptic's pattern after the actuator latency, until `feltUntilMs`.
- */
-function synthesize(script, { platform = 'ios', rateHz = 100, latencyS = LATENCY_S } = {}) {
+function synthesizeCapture(script, { platform = 'ios', rateHz = 100, latencyS = LATENCY_S } = {}) {
   const next = random(7);
   const gaussian = () => Math.sqrt(-2 * Math.log(next() + 1e-12)) * Math.cos(2 * Math.PI * next());
   const lines = [`H ${JSON.stringify({ model: 'test', os: 'test', platform })}`];
@@ -55,7 +51,7 @@ function synthesize(script, { platform = 'ios', rateHz = 100, latencyS = LATENCY
 }
 
 function verdicts(script) {
-  return analyzeCapture(synthesize(script)).plays.map((p) => p.verdict);
+  return analyzeCapture(synthesizeCapture(script)).plays.map((p) => p.verdict);
 }
 
 const quietSession = (scenario) => [
@@ -77,13 +73,13 @@ test('a haptic the SDK failed to start is dropped', () => {
 });
 
 test('a haptic that stopped vibrating half way through is partial', () => {
-  const report = analyzeCapture(synthesize(quietSession({ feltUntilMs: 500 })));
+  const report = analyzeCapture(synthesizeCapture(quietSession({ feltUntilMs: 500 })));
   assert.equal(report.plays[1].verdict, 'partial');
   assert.ok(Math.abs(report.plays[1].feltUntilMs - 550) <= 100, `felt until ${report.plays[1].feltUntilMs}`);
 });
 
 test('a haptic the app stopped is compared only up to the stop', () => {
-  const report = analyzeCapture(synthesize(quietSession({ feltUntilMs: 500, stopAtMs: 500 })));
+  const report = analyzeCapture(synthesizeCapture(quietSession({ feltUntilMs: 500, stopAtMs: 500 })));
   assert.equal(report.plays[1].verdict, 'played');
   assert.equal(report.plays[1].stoppedByAppAtMs, 500);
 });
@@ -98,26 +94,26 @@ test('a pattern too weak for the sensors is below sensitivity rather than not fe
 });
 
 test('the actuator latency is recovered', () => {
-  const report = analyzeCapture(synthesize(quietSession({})));
+  const report = analyzeCapture(synthesizeCapture(quietSession({})));
   for (const play of report.plays) assert.ok(Math.abs(play.latencyMs - LATENCY_S * 1000) <= 20, `latency ${play.latencyMs}`);
 });
 
 test('an Android capture at 200 Hz with a slow actuator is analyzed the same way', () => {
   const options = { platform: 'android', rateHz: 200, latencyS: 0.2 };
-  const report = analyzeCapture(synthesize(quietSession({ felt: false }), options));
+  const report = analyzeCapture(synthesizeCapture(quietSession({ felt: false }), options));
   assert.deepEqual(report.plays.map((p) => p.verdict), ['played', 'not-felt', 'played']);
   assert.ok(Math.abs(report.plays[0].latencyMs - 200) <= 20, `latency ${report.plays[0].latencyMs}`);
 });
 
 test('a RealtimeComposer tap is judged like a one-tap pattern', () => {
   const tap = { amplitude: [], frequency: [], discrete: [[0, 1, 0.5]] };
-  const report = analyzeCapture(synthesize([...quietSession({}), { t: 30, pattern: tap, realtimeTap: 1 }, { t: 34, pattern: tap, realtimeTap: 1, felt: false }]));
+  const report = analyzeCapture(synthesizeCapture([...quietSession({}), { t: 30, pattern: tap, realtimeTap: 1 }, { t: 34, pattern: tap, realtimeTap: 1, felt: false }]));
   const taps = report.plays.filter((p) => p.label === 'RealtimeComposer.playDiscrete');
   assert.deepEqual(taps.map((p) => p.verdict), ['played', 'not-felt']);
 });
 
 test('repeated plays of one haptic are combined into one verdict', () => {
-  const report = analyzeCapture(synthesize(quietSession({})));
+  const report = analyzeCapture(synthesizeCapture(quietSession({})));
   assert.deepEqual(report.aggregates.map(({ label, plays, felt }) => ({ label, plays, felt })), [{ label: 'Hammer', plays: 3, felt: true }]);
 });
 

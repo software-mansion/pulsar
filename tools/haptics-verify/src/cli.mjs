@@ -19,8 +19,8 @@ const USAGE = `Usage:
 
 The Pulsar SDK records a capture when it is switched on:
   iOS      launch the app with \`-PulsarSensorCapture YES\` (read at launch)
-  Android  \`haptics-verify enable --platform android\` (adb setprop ${ANDROID_PROPERTY} 1; picked up
-           within ~2 s while haptics play, no relaunch needed)
+  Android  \`haptics-verify enable --platform android\` (adb setprop ${ANDROID_PROPERTY} 1), then
+           relaunch the app (read once per process)
 \`analyze\` exits with 1 when a haptic the SDK reported as played was not felt, felt only in part or
 matched the expected shape poorly; \`--expect silent\` inverts that, for checking that nothing played.`;
 
@@ -74,8 +74,6 @@ function pullIos(out) {
   ], { stdio: ['ignore', 'ignore', 'inherit'] });
 }
 
-// The SDK writes to the app's shared-storage files dir when there is one, else to its cache dir,
-// which only `run-as` can read (debuggable builds).
 function pullAndroid(out) {
   try {
     adb(['pull', `/sdcard/Android/data/${values.bundle}/files/${ANDROID_CAPTURE_PATH}`, out], { stdio: 'ignore' });

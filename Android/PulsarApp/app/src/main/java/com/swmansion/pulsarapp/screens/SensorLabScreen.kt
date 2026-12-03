@@ -29,10 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
-/**
- * Scripted runs with known ground truth, for calibrating `tools/haptics-verify` against the
- * sensor capture (`adb shell setprop debug.pulsar.sensor_capture 1`).
- */
 @Composable
 fun SensorLabScreen(pulsar: Pulsar?) {
     pulsar ?: return
@@ -173,7 +169,6 @@ class SensorLab(
         play(trials)
     }
 
-    /** A short mix of presets, soft haptics and silence, to repeat with the phone in each orientation. */
     suspend fun orientationCheck() {
         SensorCapture.note("orientation-check")
         val sharpnesses = listOf(0f, 0.5f, 1f)

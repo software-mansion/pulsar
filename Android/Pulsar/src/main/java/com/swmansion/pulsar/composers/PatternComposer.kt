@@ -33,8 +33,6 @@ class PatternComposer(
         private set
     private var useCoupledHaptics = false
     private var capturedPattern: PatternData? = null
-
-    /** Names the pattern in the sensor capture. */
     var captureLabel: String? = null
 
     /** [fromMs] starts the pattern that far into its own timeline. */
@@ -111,12 +109,7 @@ class PatternComposer(
 
     private fun markCapture(type: String) {
         SensorCapture.mark(type) {
-            mapOf(
-                "label" to (captureLabel ?: ""),
-                "hasEffect" to (vibrationEffect != null || vendorHapticsPattern != null),
-                "coupledHaptics" to useCoupledHaptics,
-                "pattern" to capturedPattern?.let { SensorCapture.encode(it) },
-            )
+            mapOf("label" to (captureLabel ?: ""), "pattern" to capturedPattern?.let { SensorCapture.encode(it) })
         }
     }
 

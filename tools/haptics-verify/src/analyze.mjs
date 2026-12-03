@@ -1,7 +1,6 @@
 import { expectedEnvelope, patternDurationMs } from './expected.mjs';
 import { STEP_MS, median, pearson, percentile, resample, responseWeightedLevel, vibrationLevel } from './signal.mjs';
 
-// Weak Android actuators (ERMs) spin up much more slowly than an iPhone's Taptic Engine.
 const MAX_LATENCY_MS = { ios: 150, android: 250 };
 const SEGMENT_MS = 50;
 const MIN_MISSING_TAIL_MS = 150;
@@ -16,7 +15,7 @@ const REALTIME_SESSION_GAP_S = 1;
 const MAX_P_DETECTED = 0.05;
 
 const CONTROL_PATTERN = { amplitude: [[0, 1], [1000, 1]], frequency: [], discrete: [] };
-const SDK_FAILURES = new Set(['player-missing', 'player-skipped', 'player-start-failed', 'engine-start-failed']);
+const SDK_FAILURES = new Set(['player-missing', 'player-skipped', 'player-start-failed']);
 
 export function analyzeCapture(capture) {
   const platform = capture.header.platform === 'android' ? 'android' : 'ios';
@@ -27,10 +26,6 @@ export function analyzeCapture(capture) {
   const isQuiet = (t) => !busy.some(([a, b]) => t >= a && t <= b);
   const playWindows = realPlays.map((p) => [p.t + 0.05, p.t + p.durationMs / 1000 + 0.1]);
 
-  // Two views of the same sensors: the actuator's main axis, which suits strong and transient-heavy
-  // patterns, and all gyro axes equally, which catches soft ones. A play is judged on whichever view
-  // stands out more from its own quiet stretches, and every quiet stretch is judged the same way, so
-  // looking twice doesn't make chance vibrations look significant.
   const views = [responseWeightedLevel(capture, isQuiet, playWindows), vibrationLevel(capture, isQuiet)].map((signal) => {
     const quietLevels = signal.level.filter((_, i) => isQuiet(signal.times[i]));
     return { signal, quiet: pooledQuiet(signal, quietLevels), threshold: Math.max(6, percentile(quietLevels, 0.8) + 3) };
@@ -65,16 +60,12 @@ export function analyzeCapture(capture) {
     thresholdDb: +views[0].threshold.toFixed(1),
     axisWeights: views[0].signal.weights,
     plays: results,
-    aggregates: aggregateByLabel(results),
+    aggregates: combineRepeatedPlays(results),
     signal: views[0].signal,
   };
 }
 
-/**
- * Combines the p-values of every play of the same haptic (Fisher's method), so that a pattern too
- * soft to confirm from one play can still be confirmed from several.
- */
-function aggregateByLabel(results) {
+function combineRepeatedPlays(results) {
   const byLabel = new Map();
   for (const r of results) {
     if (r.control || r.realtime || r.pNull == null || r.sdkFailure) continue;
@@ -89,10 +80,6 @@ function aggregateByLabel(results) {
     });
 }
 
-/**
- * Standardizes each view's statistic by its own null trials and takes the largest, for the play and for
- * every null trial alike, so the p-value stays exact however many views are compared.
- */
 function maxStatisticPValue(perView, key) {
   const count = perView[0].nulls.length;
   if (count < 10) return { p: null, best: 0 };
@@ -134,7 +121,6 @@ function collectPlays(events) {
   return [...plays, ...realtimeSessions(events)].sort((a, b) => a.t - b.t);
 }
 
-/** Turns each run of `RealtimeComposer.set` calls, up to its `stop`, into one stepped pattern. */
 function realtimeSessions(events) {
   const sessions = [];
   let current = null;
@@ -183,11 +169,6 @@ function isQuietSpan(t, durationMs, isQuiet) {
   return true;
 }
 
-/**
- * The quiet parts of a view joined end to end into a loop. A capture busy with haptics may have too few
- * quiet stretches as long as a pattern; null trials are then topped up from this loop, which fits a trial
- * of any length.
- */
 function pooledQuiet(signal, quietLevels) {
   const stepS = median(signal.times.slice(1, 200).map((t, i) => t - signal.times[i])) || 0.01;
   return { stepS, level: quietLevels };
@@ -213,7 +194,7 @@ function measure(pattern, start, end, stoppedAtMs, signal, globalThreshold, plat
   const threshold = Math.max(globalThreshold, percentile(baseline, 0.9) + 2);
   const strongResponse = Math.max(0.15, 0.5 * Math.max(0, ...expected));
 
-  const { lagMs, correlation, score } = bestAlignment(expected, measured, maxLatencyMs);
+  const { lagMs, correlation, score } = alignToActuatorLatency(expected, measured, maxLatencyMs);
   const aligned = measured.slice(lagMs / STEP_MS);
   const span = aligned.slice(0, expected.length + 5);
   const energy = span.reduce((sum, v) => sum + Math.max(0, v), 0) / (span.length || 1);
@@ -285,11 +266,7 @@ function describe(play, m, sdk, pNull, pEnergy) {
   };
 }
 
-/**
- * Finds the actuator latency. `score` is the mean vibration level weighted by the expected response, so
- * it rewards energy at the right moments (a matched filter); `correlation` compares only the shapes.
- */
-function bestAlignment(expected, measured, maxLatencyMs) {
+function alignToActuatorLatency(expected, measured, maxLatencyMs) {
   const weight = expected.reduce((s, v) => s + v, 0) || 1;
   const uniform = expected.every((v) => v === 0);
   let best = { lagMs: 0, correlation: -1, score: -Infinity };
@@ -313,7 +290,6 @@ function segments(expected, measured, threshold, strongResponse) {
   return out;
 }
 
-/** Start of the run of strong segments at the end that were all missed, if something was felt before it. */
 function missingTailStart(strongSegments) {
   let start = null;
   for (let i = strongSegments.length - 1; i >= 0 && !strongSegments[i].felt; i--) start = i;

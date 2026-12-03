@@ -35,7 +35,7 @@ open class Pulsar(protected var context: Context) {
     private var realtimeComposer: RealtimeComposer? = null
 
     init {
-        SensorCapture.attach(context)
+        SensorCapture.startIfEnabled(context)
     }
 
     protected open fun createPresets(): PresetsWrapper =

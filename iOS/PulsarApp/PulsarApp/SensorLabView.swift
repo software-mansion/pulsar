@@ -1,8 +1,6 @@
 import SwiftUI
 import Pulsar
 
-/// Scripted runs with known ground truth, for calibrating `tools/haptics-verify` against the
-/// sensor capture (launch with `-PulsarSensorCapture YES`).
 struct SensorLabView: View {
     @State private var pulsar = Pulsar()
     @State private var status = "Idle"
@@ -121,8 +119,6 @@ struct SensorLabView: View {
         case silent
     }
 
-    /// Soft haptics near and below the detection floor, in a shuffled order with silent controls,
-    /// to measure how often each is detected against how often silence is.
     @MainActor private func softSweep() async {
         var trials: [SoftTrial] = []
         for _ in 0..<3 {

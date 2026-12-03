@@ -2,15 +2,6 @@ import CoreMotion
 import Foundation
 import UIKit
 
-/// Records the accelerometer, the gyroscope and every haptic Pulsar plays into one file, so that a
-/// test harness can check on a real device that a haptic was actually felt (`tools/haptics-verify`).
-///
-/// It stays off unless the app is launched with the `-PulsarSensorCapture YES` argument, which lands
-/// in `UserDefaults`, so a harness can turn it on without any code in the app.
-///
-/// File format, one record per line, times in seconds since boot (the CoreMotion clock):
-/// `H {json}` header, `A t x y z` acceleration in g, `G t x y z` rotation rate in rad/s,
-/// `E {json}` an event (always with `t` and `type`).
 public final class SensorCapture: @unchecked Sendable {
   public static let launchArgument = "PulsarSensorCapture"
 
@@ -23,27 +14,27 @@ public final class SensorCapture: @unchecked Sendable {
 
   private static let maxFileBytes = 64 * 1024 * 1024
   private static let flushInterval: DispatchTimeInterval = .milliseconds(250)
+  private static let fasterThanAnyHardware: TimeInterval = 0.001
 
-  // Everything below is touched only on `queue`.
   private let queue = DispatchQueue(label: "com.swmansion.pulsar.sensor-capture", qos: .utility)
   private let motion = CMMotionManager()
   private var file: FileHandle?
   private var pending = Data()
   private var written = 0
-  private var started = false
   private var flushTimer: DispatchSourceTimer?
 
-  private init() {}
+  private init() {
+    queue.async { self.openFileAndStartSensors() }
+  }
 
   public static var isEnabled: Bool { shared != nil }
 
-  /// Adds a labelled marker to the capture, for example what a test expects to feel next.
-  public static func note(_ text: String) {
-    shared?.mark("note", ["text": text])
+  static func startIfEnabled() {
+    _ = shared
   }
 
-  func start() {
-    queue.async { self.startOnQueue() }
+  public static func note(_ text: String) {
+    shared?.mark("note", ["text": text])
   }
 
   func mark(_ type: String, _ fields: [String: Any] = [:]) {
@@ -52,7 +43,6 @@ public final class SensorCapture: @unchecked Sendable {
     event["type"] = type
     guard let json = try? JSONSerialization.data(withJSONObject: event, options: [.sortedKeys]) else { return }
     queue.async {
-      self.startOnQueue()
       self.append(Data("E ".utf8) + json + Data([0x0A]))
       self.flush()
     }
@@ -66,10 +56,7 @@ public final class SensorCapture: @unchecked Sendable {
     ]
   }
 
-  private func startOnQueue() {
-    guard !started else { return }
-    started = true
-
+  private func openFileAndStartSensors() {
     let url = SensorCapture.fileURL
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: url.path, contents: nil)
@@ -110,9 +97,8 @@ public final class SensorCapture: @unchecked Sendable {
     operations.maxConcurrentOperationCount = 1
     operations.underlyingQueue = queue
 
-    // CoreMotion clamps the interval to the fastest rate the hardware delivers.
-    motion.accelerometerUpdateInterval = 0.001
-    motion.gyroUpdateInterval = 0.001
+    motion.accelerometerUpdateInterval = SensorCapture.fasterThanAnyHardware
+    motion.gyroUpdateInterval = SensorCapture.fasterThanAnyHardware
 
     if motion.isAccelerometerAvailable {
       motion.startAccelerometerUpdates(to: operations) { [weak self] data, _ in

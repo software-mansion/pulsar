@@ -9,7 +9,7 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
 1. **Capture (in the SDK, off by default).** Launch the app with `-PulsarSensorCapture YES`. The argument
    lands in `UserDefaults`, so no app code is involved. Pulsar then records the accelerometer and gyroscope
    (~100 Hz on iPhone) and every haptic it plays, with its pattern and what the engine did
-   (`player-started`, `player-missing`, `engine-stopped`, …), to
+   (`player-missing`, `player-skipped`, …), to
    `Library/Caches/PulsarSensorCapture/session.log` in the app container.
 
    ```sh
@@ -18,8 +18,8 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
    ```
 
    **Android (verified on a Pixel 10).** The switch is the `debug.pulsar.sensor_capture`
-   system property. The SDK re-reads it in the background at most every 2 s while haptics play, so it can
-   be turned on and off without relaunching. It samples at 200 Hz, the fastest an app gets without the
+   system property, read once per app process on a background thread, so relaunch the app after
+   changing it. It samples at 200 Hz, the fastest an app gets without the
    `HIGH_SAMPLING_RATE_SENSORS` permission, and writes the same format to
    `Android/data/<package>/files/PulsarSensorCapture/session.log` (or the cache directory without shared
    storage).
@@ -27,6 +27,12 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
    ```sh
    node tools/haptics-verify/src/cli.mjs enable --platform android [--device <serial>]   # adb shell setprop … 1
    ```
+
+   When the switch is off, the SDK's only cost is one null check per play, stop and `RealtimeComposer`
+   call; event fields are built only while recording. One line per record, times in seconds since boot:
+   `H {json}` header, `A t x y z` acceleration in g, `G t x y z` rotation rate in rad/s, `E {json}` an
+   event (`play`, `stop`, `realtime-*`, `note`, and the SDK failures `player-skipped`, `player-missing`,
+   `player-start-failed`).
 
 2. **Pull** the capture over USB:
 

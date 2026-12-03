@@ -97,7 +97,6 @@ public class PatternComposer: NSObject {
   // The engine generation the sound was last registered with. The engine may still be
   // starting when the pattern is parsed, so the sound is registered on a later play.
   private var soundEngineGeneration: Int?
-  /// Names the pattern in the sensor capture.
   public var captureLabel: String?
 
   fileprivate struct Sound {
@@ -299,12 +298,7 @@ public class PatternComposer: NSObject {
 
   private func markCapture(_ type: String) {
     guard let capture = SensorCapture.shared else { return }
-    var fields: [String: Any] = [
-      "label": captureLabel ?? "",
-      "engineRunning": engine.isEngineRunning,
-      "canPlay": engine.canPlayHaptics(),
-      "hasSound": prepared?.sound != nil,
-    ]
+    var fields: [String: Any] = ["label": captureLabel ?? ""]
     if let source = prepared?.source { fields["pattern"] = SensorCapture.encode(source) }
     capture.mark(type, fields)
   }
