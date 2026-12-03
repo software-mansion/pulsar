@@ -17,7 +17,7 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
    xcrun devicectl device process launch --device <udid> --terminate-existing <bundle id> -PulsarSensorCapture YES
    ```
 
-   **Android (proof of concept, not yet run on a device).** The switch is the `debug.pulsar.sensor_capture`
+   **Android (verified on a Pixel 10).** The switch is the `debug.pulsar.sensor_capture`
    system property. The SDK re-reads it in the background at most every 2 s while haptics play, so it can
    be turned on and off without relaunching. It samples at 200 Hz, the fastest an app gets without the
    `HIGH_SAMPLING_RATE_SENSORS` permission, and writes the same format to
@@ -96,8 +96,8 @@ cp -R <pulsar>/tools/haptics-verify/skill/verify-haptics <project>/.claude/skill
 
 ## Limits
 
-- Soft haptics are the hard limit. Measured over two shuffled runs of 102 soft trials each, with 60 silent
-  controls (1 false alarm in 60):
+- Soft haptics are the hard limit on iPhone. Measured over two shuffled runs of 102 soft trials each, with 60
+  silent controls (1 false alarm in 60):
   - **Sustained vibration:** found reliably from intensity 0.2 at sharpness 1 and 0.3 at sharpness 0.5.
     At sharpness 0 it is unreliable even at 0.3.
   - **Single taps:** found most of the time only at 0.5 and sharpness 0.
@@ -114,10 +114,18 @@ cp -R <pulsar>/tools/haptics-verify/skill/verify-haptics <project>/.claude/skill
 - Ambient vibration and other apps' haptics are not distinguished from Pulsar's.
 - The sensitivity floors were measured on one iPhone 14 lying on a desk. Other models need a Sensor Lab run
   (`iOS/PulsarApp`, "Sensor Lab" tab) to check them.
-- Android is uncalibrated: the floors in `src/expected.mjs` are the iPhone's, sharpness means something
-  different there, and weak actuators (timing-only ERMs) are slow and coarse. The analyzer only widens the
-  latency search to 250 ms for `platform: android`. Expect `below-sensitivity` and `weak-match` to need
-  per-device tuning, and an Android Sensor Lab to measure it.
+- Android floors were measured on a Pixel 10 lying on a desk (200 Hz, the gyroscope and the accelerometer
+  both see the actuator). It is far more sensitive than the iPhone. Over 102 shuffled soft trials with
+  30 silent controls (0 false alarms):
+  - **Sustained vibration:** found reliably from intensity 0.15 at sharpness 0 and 0.5, and 0.3 at sharpness 1.
+  - **Single taps:** found reliably from 0.2, and from 0.1 at sharpness 1.
+  - **Soft presets:** `Rain`, `Breath`, `Drone` and `Feather` 3/3 each. The calibration presets are all `played`.
+
+  Weaker actuators, such as timing-only ERMs on budget phones, will be less visible than a Pixel's. Expect
+  `not-felt` there for soft haptics until their floors are measured with the Sensor Lab in
+  `Android/PulsarApp` ("Sensors" tab).
+- Android `Player` has no `stop()`, so the Sensor Lab truncates presets through a `PatternComposer` that
+  carries the preset's capture label.
 
 ## Tests
 

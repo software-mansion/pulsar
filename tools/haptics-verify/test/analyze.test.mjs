@@ -32,7 +32,7 @@ function synthesize(script, { platform = 'ios', rateHz = 100, latencyS = LATENCY
     let gain = 1;
     for (const s of script.filter((entry) => !entry.control)) {
       const ms = (t - s.t - latencyS) * 1000;
-      if (s.felt !== false && ms >= 0 && ms < (s.feltUntilMs ?? Infinity)) gain = Math.max(gain, 10 ** ((32 * responseAt(s.pattern, ms)) / 20));
+      if (s.felt !== false && ms >= 0 && ms < (s.feltUntilMs ?? Infinity)) gain = Math.max(gain, 10 ** ((32 * responseAt(s.pattern, ms, platform)) / 20));
     }
     const noise = 0.003;
     lines.push(`G ${t.toFixed(4)} ${(noise * gaussian()).toFixed(6)} ${(noise * gaussian()).toFixed(6)} ${(noise * gain * gaussian()).toFixed(6)}`);

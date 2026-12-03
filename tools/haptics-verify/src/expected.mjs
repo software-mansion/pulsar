@@ -1,10 +1,20 @@
 export const TRANSIENT_MS = 40;
 
-// Intensity below which the motion sensors stop seeing the actuator, measured on an iPhone 14 with the
-// Sensor Lab amplitude sweep. Low sharpness (a low actuator frequency) is attenuated most, and a 40 ms
-// transient needs more intensity than a sustained vibration.
-const CONTINUOUS_FLOOR = [[0, 0.4], [0.5, 0.2], [1, 0.15]];
-const TRANSIENT_FLOOR = [[0, 0.45], [0.5, 0.45], [1, 0.3]];
+// Intensity below which the motion sensors stop seeing the actuator, by sharpness, measured with the
+// Sensor Lab amplitude sweep on one phone per platform.
+const FLOORS = {
+  // iPhone 14: low sharpness (a low actuator frequency) is attenuated most, and a 40 ms transient needs
+  // more intensity than a sustained vibration.
+  ios: {
+    continuous: [[0, 0.4], [0.5, 0.2], [1, 0.15]],
+    transient: [[0, 0.45], [0.5, 0.45], [1, 0.3]],
+  },
+  // Pixel 10: its sensors see almost the whole range, sharp transients best.
+  android: {
+    continuous: [[0, 0.05], [0.5, 0.1], [1, 0.15]],
+    transient: [[0, 0.2], [0.5, 0.15], [1, 0.05]],
+  },
+};
 
 export function patternDurationMs(pattern) {
   const times = [
@@ -30,18 +40,19 @@ function response(intensity, floor) {
 }
 
 /** How strongly the motion sensors are expected to respond at `t` ms, from 0 (not at all) to 1. */
-export function responseAt(pattern, t) {
+export function responseAt(pattern, t, platform = 'ios') {
+  const floors = FLOORS[platform];
   const sharpness = interpolate(pattern.frequency, Math.min(t, pattern.frequency.at(-1)?.[0] ?? 0), 0.5);
-  let value = response(interpolate(pattern.amplitude, t), interpolate(CONTINUOUS_FLOOR, sharpness));
+  let value = response(interpolate(pattern.amplitude, t), interpolate(floors.continuous, sharpness));
   for (const [time, amplitude, transientSharpness] of pattern.discrete) {
     if (t >= time && t < time + TRANSIENT_MS) {
-      value = Math.max(value, response(amplitude, interpolate(TRANSIENT_FLOOR, transientSharpness)));
+      value = Math.max(value, response(amplitude, interpolate(floors.transient, transientSharpness)));
     }
   }
   return value;
 }
 
-export function expectedEnvelope(pattern, stepMs) {
+export function expectedEnvelope(pattern, stepMs, platform = 'ios') {
   const length = Math.ceil(patternDurationMs(pattern) / stepMs) + 1;
-  return Array.from({ length }, (_, i) => responseAt(pattern, i * stepMs));
+  return Array.from({ length }, (_, i) => responseAt(pattern, i * stepMs, platform));
 }

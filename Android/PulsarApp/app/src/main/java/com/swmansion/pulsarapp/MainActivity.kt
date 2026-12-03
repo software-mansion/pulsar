@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.List
@@ -39,6 +40,7 @@ import com.swmansion.pulsarapp.screens.LottieHapticsScreen
 import com.swmansion.pulsarapp.screens.PresetsScreen
 import com.swmansion.pulsarapp.screens.PublicAPIsScreen
 import com.swmansion.pulsarapp.screens.RealtimeComposerScreen
+import com.swmansion.pulsarapp.screens.SensorLabScreen
 import com.swmansion.pulsarapp.ui.theme.PulsarAppTheme
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +80,7 @@ class MainActivity : ComponentActivity() {
               BottomTab.Lottie -> LottieHapticsScreen(pulsar)
               BottomTab.Bundles -> BundlesScreen(pulsar)
               BottomTab.APIs -> PublicAPIsScreen(pulsar)
+              BottomTab.SensorLab -> SensorLabScreen(pulsar)
             }
           }
 
@@ -118,6 +121,12 @@ class MainActivity : ComponentActivity() {
               selected = selectedTab == BottomTab.APIs,
               onClick = { selectedTab = BottomTab.APIs }
             )
+            NavigationBarItem(
+              icon = { Icon(Icons.Filled.Favorite, contentDescription = "Sensor Lab") },
+              label = { Text("Sensors") },
+              selected = selectedTab == BottomTab.SensorLab,
+              onClick = { selectedTab = BottomTab.SensorLab }
+            )
           }
         }
       }
@@ -131,5 +140,6 @@ enum class BottomTab {
   Audio,
   Lottie,
   Bundles,
-  APIs
+  APIs,
+  SensorLab
 }

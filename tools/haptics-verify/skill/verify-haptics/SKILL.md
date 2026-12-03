@@ -23,7 +23,7 @@ and the app's build settings.
 1. **Turn capture on.**
    - iOS: launch with argent `launch-app`, `launchArgs: ["-PulsarSensorCapture", "YES"]`. It is read at launch,
      so relaunch if the app was already running.
-   - Android (not yet verified on a device):
+   - Android:
      `node <pulsar>/tools/haptics-verify/src/cli.mjs enable --platform android [--device <serial>]`.
      It is picked up within ~2 s while haptics play, with no relaunch.
 2. **Keep the phone still,** lying on a desk. Leave ~1 s without haptics before each one and a few idle seconds
@@ -61,5 +61,6 @@ and the app's build settings.
   "repeated plays combined" lines: `felt` there confirms that it happened.
 - **Asserting that nothing vibrated:** for example, haptics disabled in settings. Use `analyze --expect silent`.
 - **What it cannot tell:** intensity or sharpness exactly, details shorter than ~30 ms, very soft haptics
-  (single taps below ~0.4, Rain-like patterns), and vibration from other sources. See
+  (on iPhone: single taps below ~0.4 and Rain-like patterns; on a Pixel: below ~0.15; weak Android
+  actuators are unmeasured), and vibration from other sources. See
   `<pulsar>/tools/haptics-verify/README.md`.

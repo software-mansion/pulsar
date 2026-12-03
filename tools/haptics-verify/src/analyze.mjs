@@ -16,7 +16,8 @@ const CONTROL_PATTERN = { amplitude: [[0, 1], [1000, 1]], frequency: [], discret
 const SDK_FAILURES = new Set(['player-missing', 'player-skipped', 'player-start-failed', 'engine-start-failed']);
 
 export function analyzeCapture(capture) {
-  const maxLatencyMs = MAX_LATENCY_MS[capture.header.platform] ?? MAX_LATENCY_MS.ios;
+  const platform = capture.header.platform === 'android' ? 'android' : 'ios';
+  const maxLatencyMs = MAX_LATENCY_MS[platform];
   const plays = collectPlays(capture.events);
   const realPlays = plays.filter((p) => !p.control);
   const busy = busyWindows(capture.events, realPlays);
@@ -40,8 +41,8 @@ export function analyzeCapture(capture) {
       .filter((t) => isQuietSpan(t, play.durationMs, isQuiet) && Math.abs(t - play.t) > 1)
       .slice(0, NULL_TRIALS);
     const perView = views.map(({ signal, threshold }) => ({
-      metrics: measure(play.pattern, play.t, windowEnd, sdk.stoppedAtMs, signal, threshold, maxLatencyMs),
-      nulls: nullStarts.map((t) => measure(play.pattern, t, t + (windowEnd - play.t), sdk.stoppedAtMs, signal, threshold, maxLatencyMs)),
+      metrics: measure(play.pattern, play.t, windowEnd, sdk.stoppedAtMs, signal, threshold, platform),
+      nulls: nullStarts.map((t) => measure(play.pattern, t, t + (windowEnd - play.t), sdk.stoppedAtMs, signal, threshold, platform)),
     }));
     const significance = (key) => maxStatisticPValue(perView, key);
     const { best } = significance('score');
@@ -172,8 +173,9 @@ function isQuietSpan(t, durationMs, isQuiet) {
   return true;
 }
 
-function measure(pattern, start, end, stoppedAtMs, signal, globalThreshold, maxLatencyMs) {
-  const fullExpected = expectedEnvelope(pattern, STEP_MS);
+function measure(pattern, start, end, stoppedAtMs, signal, globalThreshold, platform) {
+  const maxLatencyMs = MAX_LATENCY_MS[platform];
+  const fullExpected = expectedEnvelope(pattern, STEP_MS, platform);
   const expected = stoppedAtMs == null ? fullExpected : fullExpected.slice(0, Math.ceil(stoppedAtMs / STEP_MS));
   const measured = resample(signal, start, Math.max(1, Math.round(((end - start) * 1000) / STEP_MS)));
   const baseline = resample(signal, start - 0.8, 78);
