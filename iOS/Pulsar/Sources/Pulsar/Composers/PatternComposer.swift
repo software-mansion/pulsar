@@ -263,7 +263,7 @@ public class PatternComposer: NSObject {
   }
 
   @objc public func play() {
-    markCapture("play")
+    SensorCapture.shared?.mark("play", captureFields())
     if registerSoundIfNeeded() {
       buildDiscretePlayer()
     }
@@ -283,7 +283,7 @@ public class PatternComposer: NSObject {
   }
 
   @objc public func playAudioOnly() {
-    markCapture("play-audio-only")
+    SensorCapture.shared?.mark("play-audio-only", captureFields())
     playSimulatedAudioIfNeeded()
   }
 
@@ -296,11 +296,10 @@ public class PatternComposer: NSObject {
     audioSimulator.play(buffer: audioBuffer)
   }
 
-  private func markCapture(_ type: String) {
-    guard let capture = SensorCapture.shared else { return }
+  private func captureFields() -> [String: Any] {
     var fields: [String: Any] = ["label": captureLabel ?? ""]
     if let source = prepared?.source { fields["pattern"] = SensorCapture.encode(source) }
-    capture.mark(type, fields)
+    return fields
   }
 
   @objc public func stop() {

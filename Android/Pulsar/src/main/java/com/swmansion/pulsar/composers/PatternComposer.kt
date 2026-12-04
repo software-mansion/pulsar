@@ -80,7 +80,7 @@ class PatternComposer(
     }
 
     fun play() {
-        markCapture("play")
+        SensorCapture.mark("play") { captureFields() }
         val player = soundPlayer
         if (player != null) {
             player.play()
@@ -98,7 +98,7 @@ class PatternComposer(
     }
 
     fun playAudioOnly() {
-        markCapture("play-audio-only")
+        SensorCapture.mark("play-audio-only") { captureFields() }
         val player = soundPlayer
         if (player != null) {
             player.play()
@@ -107,11 +107,8 @@ class PatternComposer(
         }
     }
 
-    private fun markCapture(type: String) {
-        SensorCapture.mark(type) {
-            mapOf("label" to (captureLabel ?: ""), "pattern" to capturedPattern?.let { SensorCapture.encode(it) })
-        }
-    }
+    private fun captureFields() =
+        mapOf("label" to (captureLabel ?: ""), "pattern" to capturedPattern?.let { SensorCapture.encode(it) })
 
     fun stop() {
         SensorCapture.mark("stop") { mapOf("label" to (captureLabel ?: "")) }
