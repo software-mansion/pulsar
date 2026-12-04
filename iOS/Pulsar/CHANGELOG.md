@@ -6,6 +6,9 @@ All notable changes to the Pulsar iOS SDK are documented here.
 
 ### Added
 
+- **Sensor capture for checking on a real device that haptics were felt.** Launched with `-PulsarSensorCapture YES`,
+  Pulsar records the accelerometer, the gyroscope and every haptic it plays to
+  `Library/Caches/PulsarSensorCapture/session.log`; `tools/haptics-verify` pulls and analyzes it. Off by default.
 - **`SeekablePatternPlayer`** (`Pulsar.getSeekablePatternPlayer()`) plays a pattern in time with another clock, such
   as a video's: it parses once, starts at a host time, and seeks, resumes or changes rate in place. Its continuous layer
   isn't cut off at 30 s.

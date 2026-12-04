@@ -81,7 +81,7 @@ class HapticEngineWrapper internal constructor(
             getRealCompatibilityMode() == CompatibilityMode.LIMITED_SUPPORT &&
             vendorHaptics != null
 
-    private fun canVibrate(): Boolean {
+    internal fun canVibrate(): Boolean {
         if (!isHapticsEnabled) {
             return false
         }

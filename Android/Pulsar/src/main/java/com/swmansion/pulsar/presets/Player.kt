@@ -9,7 +9,7 @@ open class Player(
     pattern: PatternData,
     private var audioOnly: Boolean = false
 ) {
-    private var composer: PatternComposer = haptics.getPatternComposer()
+    private var composer: PatternComposer = haptics.getPatternComposer(name = this::class.java.simpleName)
 
     init {
         composer.parsePattern(pattern)

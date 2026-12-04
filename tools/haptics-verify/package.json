@@ -1,0 +1,13 @@
+{
+  "name": "@swmansion/haptics-verify",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Checks from a phone's motion sensors that Pulsar haptics were actually felt.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "haptics-verify": "src/cli.mjs" },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}

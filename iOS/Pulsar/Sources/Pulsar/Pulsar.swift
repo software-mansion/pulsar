@@ -9,7 +9,7 @@ import UIKit
   private let seekablePatternPlayers = SeekablePatternPlayerRegistry()
   
   @objc public override init() {
-    realtimeComposer = RealtimeComposer(engine: self.engine)
+    realtimeComposer = ComposerFactory.current.realtimeComposer(engine: engine)
   }
   
   @objc public func getPresets() -> PresetsWrapper {
@@ -20,7 +20,11 @@ import UIKit
   }
   
   @objc public func getPatternComposer() -> PatternComposer {
-    return PatternComposer(engine: engine, audioSimulator: audioSimulator)
+    ComposerFactory.current.patternComposer(engine: engine, audioSimulator: audioSimulator, name: nil)
+  }
+
+  func getPatternComposer(name: String) -> PatternComposer {
+    ComposerFactory.current.patternComposer(engine: engine, audioSimulator: audioSimulator, name: name)
   }
   
   @objc public func getRealtimeComposer() -> RealtimeComposer {

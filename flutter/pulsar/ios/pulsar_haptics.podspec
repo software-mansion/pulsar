@@ -26,7 +26,7 @@ Dart-friendly API that bridges to native CoreHaptics on iOS.
   s.dependency 'Flutter'
   s.dependency 'PulsarHaptics', pulsar_ios_pod_version
   s.platform = :ios, '13.0'
-  s.frameworks = 'CoreHaptics', 'AudioToolbox', 'AVFoundation'
+  s.frameworks = 'CoreHaptics', 'CoreMotion', 'AudioToolbox', 'AVFoundation'
 
   # Flutter.framework does not contain a i386 slice.
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }

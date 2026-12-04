@@ -11,7 +11,7 @@ import com.swmansion.pulsar.types.PatternData
 import com.swmansion.pulsar.types.PatternSeek
 import com.swmansion.pulsar.types.SoundData
 
-class PatternComposer(
+open class PatternComposer(
     private val engine: HapticEngineWrapper,
     private val audioSimulator: AudioSimulator
 ) {
@@ -34,7 +34,7 @@ class PatternComposer(
 
     /** [fromMs] starts the pattern that far into its own timeline. */
     @JvmOverloads
-    fun parsePattern(hapticsData: PatternData, fromMs: Long = 0L) {
+    open fun parsePattern(hapticsData: PatternData, fromMs: Long = 0L) {
         releaseSound()
         val seekedPattern = PatternSeek.patternFrom(hapticsData, fromMs)
         vendorHapticsPattern = if (engine.usesVendorHaptics()) VendorHapticsPatternEncoder.encode(seekedPattern) else null
@@ -75,7 +75,7 @@ class PatternComposer(
         ).also { it.load() }
     }
 
-    fun play() {
+    open fun play() {
         val player = soundPlayer
         if (player != null) {
             player.play()
@@ -92,7 +92,7 @@ class PatternComposer(
         engine.playPattern(vendorHapticsPattern, vibrationEffect)
     }
 
-    fun playAudioOnly() {
+    open fun playAudioOnly() {
         val player = soundPlayer
         if (player != null) {
             player.play()
@@ -101,7 +101,7 @@ class PatternComposer(
         }
     }
 
-    fun stop() {
+    open fun stop() {
         soundPlayer?.stop()
         audioSimulator.stop()
         engine.stop()

@@ -8,8 +8,10 @@ import com.swmansion.pulsar.bundle.BundleLoaderImpl
 import com.swmansion.pulsar.bundle.BundleResolver
 import com.swmansion.pulsar.bundle.LoadedBundle
 import com.swmansion.pulsar.bundle.PulsarBundleException
+import com.swmansion.pulsar.composers.ComposerFactory
 import com.swmansion.pulsar.composers.PatternComposer
 import com.swmansion.pulsar.composers.RealtimeComposer
+import com.swmansion.pulsar.diagnostics.SensorCapture
 import com.swmansion.pulsar.haptics.HapticEngineWrapper
 import com.swmansion.pulsar.presets.PresetsWrapper
 import com.swmansion.pulsar.types.CompatibilityMode
@@ -33,6 +35,10 @@ open class Pulsar(protected var context: Context) {
         }
     private var realtimeComposer: RealtimeComposer? = null
 
+    init {
+        SensorCapture.startIfEnabled(context)
+    }
+
     protected open fun createPresets(): PresetsWrapper =
         PresetsWrapper(this, ActivityProvider(context as Activity), engine)
 
@@ -43,18 +49,19 @@ open class Pulsar(protected var context: Context) {
         return _presets!!
     }
 
-    fun getPatternComposer(): PatternComposer {
-        return PatternComposer(engine, audioSimulator)
-    }
+    fun getPatternComposer(): PatternComposer = ComposerFactory.current.patternComposer(engine, audioSimulator, name = null)
+
+    internal fun getPatternComposer(name: String): PatternComposer =
+        ComposerFactory.current.patternComposer(engine, audioSimulator, name)
 
     fun getRealtimeComposer(strategy: RealtimeComposerStrategy? = null): RealtimeComposer {
         if (realtimeComposer == null) {
             val composerStrategy = strategy ?: realtimeComposerStrategy
-            realtimeComposer = RealtimeComposer(engine, composerStrategy, hapticSupport())
+            realtimeComposer = ComposerFactory.current.realtimeComposer(engine, composerStrategy, hapticSupport())
             realtimeComposerStrategy = composerStrategy
         }
         if (strategy != null && strategy != realtimeComposerStrategy) {
-            realtimeComposer = RealtimeComposer(engine, strategy, hapticSupport())
+            realtimeComposer = ComposerFactory.current.realtimeComposer(engine, strategy, hapticSupport())
             realtimeComposerStrategy = strategy
         }
         return realtimeComposer!!
