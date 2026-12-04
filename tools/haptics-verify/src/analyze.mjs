@@ -15,7 +15,6 @@ const REALTIME_SESSION_GAP_S = 1;
 const MAX_P_DETECTED = 0.05;
 
 const CONTROL_PATTERN = { amplitude: [[0, 1], [1000, 1]], frequency: [], discrete: [] };
-const SDK_FAILURES = new Set(['player-missing', 'player-skipped', 'player-start-failed']);
 
 export function analyzeCapture(capture) {
   const platform = capture.header.platform === 'android' ? 'android' : 'ios';
@@ -35,7 +34,7 @@ export function analyzeCapture(capture) {
 
   const results = plays.map((play, index) => {
     const windowEnd = Math.min(play.t + (play.durationMs + maxLatencyMs + 200) / 1000, plays[index + 1]?.t ?? Infinity);
-    const sdk = sdkOutcome(capture.events, play, windowEnd);
+    const sdk = sdkOutcome(capture.events, play, windowEnd, platform);
     const windowS = windowEnd - play.t;
     const inPlace = quietStarts
       .filter((t) => isQuietSpan(t, play.durationMs, isQuiet) && Math.abs(t - play.t) > 1)
@@ -109,10 +108,10 @@ function collectPlays(events) {
   const plays = [];
   for (const e of events) {
     if ((e.type === 'play' || e.type === 'play-audio-only') && e.pattern) {
-      plays.push({ t: e.t, label: e.label, pattern: e.pattern, systemFeedback: e.type === 'play-audio-only', durationMs: patternDurationMs(e.pattern) });
+      plays.push({ t: e.t, label: e.label, pattern: e.pattern, systemFeedback: e.type === 'play-audio-only', sdkFailure: sdkFailure(e), durationMs: patternDurationMs(e.pattern) });
     } else if (e.type === 'realtime-discrete') {
       const pattern = { amplitude: [], frequency: [], discrete: [[0, e.amplitude, e.frequency]] };
-      plays.push({ t: e.t, label: 'RealtimeComposer.playDiscrete', pattern, realtime: true, durationMs: patternDurationMs(pattern) });
+      plays.push({ t: e.t, label: 'RealtimeComposer.playDiscrete', pattern, realtime: true, sdkFailure: sdkFailure(e), durationMs: patternDurationMs(pattern) });
     } else if (e.type === 'note' && e.text === 'control-silent') {
       const pattern = plays.findLast((p) => !p.control)?.pattern ?? CONTROL_PATTERN;
       plays.push({ t: e.t + 0.4, label: 'control-silent', pattern, control: true, durationMs: patternDurationMs(pattern) });
@@ -130,7 +129,7 @@ function realtimeSessions(events) {
     const endMs = Math.round((end - current.t) * 1000);
     const curve = (key) => steps.flatMap(([ms, e], i) => [[ms, e[key]], [Math.max(ms, (steps[i + 1]?.[0] ?? endMs) - 1), e[key]]]);
     const pattern = { amplitude: curve('amplitude'), frequency: curve('frequency'), discrete: [] };
-    sessions.push({ t: current.t, label: 'RealtimeComposer', pattern, realtime: true, durationMs: patternDurationMs(pattern) });
+    sessions.push({ t: current.t, label: 'RealtimeComposer', pattern, realtime: true, sdkFailure: sdkFailure(current.sets[0]), durationMs: patternDurationMs(pattern) });
     current = null;
   };
   for (const e of events) {
@@ -301,12 +300,19 @@ function lastIndex(values, predicate) {
   return -1;
 }
 
-function sdkOutcome(events, play, windowEnd) {
-  const inside = events.filter((e) => e.t >= play.t - 0.001 && e.t < windowEnd);
-  const failure = inside.find((e) => SDK_FAILURES.has(e.type));
-  const stop = inside.find((e) => e.type === 'stop' && e.label === play.label);
+function sdkFailure(event) {
+  if (event.hapticsAvailable === false) return 'haptics unavailable';
+  if (event.engineRunning === false) return 'engine not running';
+  return null;
+}
+
+function sdkOutcome(events, play, windowEnd, platform) {
+  const stopsEveryPattern = platform === 'android';
+  const stop = events.find(
+    (e) => e.type === 'stop' && e.t >= play.t - 0.001 && e.t < windowEnd && (stopsEveryPattern || e.label === play.label),
+  );
   return {
-    failure: failure ? failure.type + (failure.error ? `: ${failure.error}` : '') : null,
+    failure: play.sdkFailure ?? null,
     stoppedAtMs: stop ? Math.round((stop.t - play.t) * 1000) : null,
   };
 }

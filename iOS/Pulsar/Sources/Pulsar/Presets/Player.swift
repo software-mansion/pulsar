@@ -16,8 +16,7 @@ import AVFAudio
     super.init()
     self.pulsar = haptics
     self.audioOnly = audioOnly
-    patternComposer = haptics.getPatternComposer()
-    patternComposer.captureLabel = String(describing: type(of: self))
+    patternComposer = haptics.getPatternComposer(name: String(describing: type(of: self)))
 
     let continuousPoints = convertContinuousPattern(rawContinuousPattern)
     let discretePoints = convertDiscretePattern(rawDiscretePattern)

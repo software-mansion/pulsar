@@ -8,8 +8,8 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
 
 1. **Capture (in the SDK, off by default).** Launch the app with `-PulsarSensorCapture YES`. The argument
    lands in `UserDefaults`, so no app code is involved. Pulsar then records the accelerometer and gyroscope
-   (~100 Hz on iPhone) and every haptic it plays, with its pattern and what the engine did
-   (`player-missing`, `player-skipped`, …), to
+   (~100 Hz on iPhone) and every haptic it plays, with its pattern and the engine's state at that moment,
+   to
    `Library/Caches/PulsarSensorCapture/session.log` in the app container.
 
    ```sh
@@ -28,11 +28,12 @@ when a haptic the SDK reported as played never vibrated, stopped half way or loo
    node tools/haptics-verify/src/cli.mjs enable --platform android [--device <serial>]   # adb shell setprop … 1
    ```
 
-   When the switch is off, the SDK's only cost is one null check per play, stop and `RealtimeComposer`
-   call; event fields are built only while recording. One line per record, times in seconds since boot:
-   `H {json}` header, `A t x y z` acceleration in g, `G t x y z` rotation rate in rad/s, `E {json}` an
-   event (`play`, `stop`, `realtime-*`, `note`, and the SDK failures `player-skipped`, `player-missing`,
-   `player-start-failed`).
+   Recording lives entirely in `Diagnostics/` (`diagnostics/` on Android): when the switch is on, `Pulsar`
+   hands out recording subclasses of `PatternComposer` and `RealtimeComposer` instead of the plain ones.
+   With the switch off nothing in the SDK calls into it. The capture file has one line per record, times
+   in seconds since boot: `H {json}` header, `A t x y z` acceleration in g, `G t x y z` rotation rate in
+   rad/s, `E {json}` an event (`play`, `play-audio-only`, `stop`, `realtime-*`, `note`). Play events carry
+   `hapticsAvailable` and, on iOS, `engineRunning`.
 
 2. **Pull** the capture over USB:
 
@@ -94,7 +95,7 @@ cp -R <pulsar>/tools/haptics-verify/skill/verify-haptics <project>/.claude/skill
 | `played` | vibration at the right moments (p ≤ 0.05) and similar shape |
 | `partial` | felt, but the end of the pattern is missing and the app did not stop it |
 | `weak-match` | something vibrated, but not like the pattern |
-| `dropped` | nothing felt and the SDK logged a failure (`player-missing`, …) |
+| `dropped` | nothing felt, and haptics were unavailable or the engine was not running when it played |
 | `not-felt` | nothing felt, though the pattern is strong enough to be seen |
 | `below-sensitivity` | nothing felt, but the pattern is too soft for the sensors to tell |
 | `inconclusive` | nothing felt, but the phone was being moved at the time |
@@ -130,8 +131,8 @@ cp -R <pulsar>/tools/haptics-verify/skill/verify-haptics <project>/.claude/skill
   Weaker actuators, such as timing-only ERMs on budget phones, will be less visible than a Pixel's. Expect
   `not-felt` there for soft haptics until their floors are measured with the Sensor Lab in
   `Android/PulsarApp` ("Sensors" tab).
-- Android `Player` has no `stop()`, so the Sensor Lab truncates presets through a `PatternComposer` that
-  carries the preset's capture label.
+- Android's `PatternComposer.stop()` stops the vibrator for every pattern, so on Android any `stop` cuts the
+  play in progress; on iOS it must come from the same preset.
 
 ## Tests
 

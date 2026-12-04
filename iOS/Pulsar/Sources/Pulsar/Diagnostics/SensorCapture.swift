@@ -29,10 +29,6 @@ public final class SensorCapture: @unchecked Sendable {
 
   public static var isEnabled: Bool { shared != nil }
 
-  static func startIfEnabled() {
-    _ = shared
-  }
-
   public static func note(_ text: String) {
     shared?.mark("note", ["text": text])
   }

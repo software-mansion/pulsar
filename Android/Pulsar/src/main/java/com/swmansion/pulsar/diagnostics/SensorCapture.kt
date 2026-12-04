@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import com.swmansion.pulsar.composers.ComposerFactory
 import com.swmansion.pulsar.types.PatternData
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -36,17 +37,18 @@ object SensorCapture {
         if (!switchRead.compareAndSet(false, true)) return
         val appContext = context.applicationContext ?: context
         thread(name = "PulsarSensorCaptureSwitch", isDaemon = true) {
-            if (isSwitchedOn()) recorder = Recorder(appContext)
+            if (isSwitchedOn()) start(appContext)
         }
     }
 
-    fun note(text: String) = mark("note") { mapOf("text" to text) }
+    fun note(text: String) {
+        recorder?.event("note", mapOf("text" to text))
+    }
 
-    internal inline fun mark(
-        type: String,
-        fields: () -> Map<String, Any?> = { emptyMap() },
-    ) {
-        recorder?.event(type, fields())
+    private fun start(context: Context) {
+        val started = Recorder(context)
+        recorder = started
+        ComposerFactory.current = CapturingComposerFactory(started)
     }
 
     internal fun encode(pattern: PatternData): Map<String, Any?> =

@@ -52,7 +52,7 @@ and the app's build settings.
 | `played` | vibrated at the right moments, in the expected shape |
 | `partial` | stopped before the pattern's end and the app did not call `stop()`; `felt to` says when |
 | `weak-match` | something vibrated, but not like the pattern |
-| `dropped` | nothing vibrated and the SDK logged why (`player-missing`, …): an SDK or app bug |
+| `dropped` | nothing vibrated while haptics were unavailable or the engine was not running: an SDK or app bug |
 | `not-felt` | nothing vibrated although the pattern is strong enough to be seen |
 | `below-sensitivity` | too soft for the sensors to tell; not a failure |
 | `inconclusive` | the phone was moving at the time; rerun with it lying still |

@@ -1,5 +1,6 @@
 package com.swmansion.pulsar.diagnostics
 
+import com.swmansion.pulsar.composers.ComposerFactory
 import com.swmansion.pulsar.types.PatternData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,14 +8,10 @@ import org.junit.Test
 
 class SensorCaptureTest {
     @Test
-    fun isOffAndBuildsNoEventsWithoutTheSwitch() {
-        var built = false
-        SensorCapture.mark("play") {
-            built = true
-            emptyMap()
-        }
+    fun composersAreUninstrumentedWithoutTheSwitch() {
+        SensorCapture.note("ignored")
         assertFalse(SensorCapture.isEnabled)
-        assertFalse(built)
+        assertEquals(ComposerFactory::class, ComposerFactory.current::class)
     }
 
     @Test

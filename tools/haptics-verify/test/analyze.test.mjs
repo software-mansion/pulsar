@@ -39,8 +39,7 @@ function synthesizeCapture(script, { platform = 'ios', rateHz = 100, latencyS = 
       lines.push(`E ${JSON.stringify({ t: s.t, type: 'note', text: 'control-silent' })}`);
       continue;
     }
-    lines.push(`E ${JSON.stringify({ t: s.t, type: 'play', label: s.label, pattern: s.pattern })}`);
-    if (s.sdkEvent) lines.push(`E ${JSON.stringify({ t: s.t + 0.001, type: s.sdkEvent })}`);
+    lines.push(`E ${JSON.stringify({ t: s.t, type: 'play', label: s.label, pattern: s.pattern, ...s.playFields })}`);
     if (s.realtimeTap) {
       lines.pop();
       lines.push(`E ${JSON.stringify({ t: s.t, type: 'realtime-discrete', amplitude: s.realtimeTap, frequency: 0.5 })}`);
@@ -69,7 +68,7 @@ test('a haptic the sensors did not see is not felt', () => {
 });
 
 test('a haptic the SDK failed to start is dropped', () => {
-  assert.equal(verdicts(quietSession({ felt: false, sdkEvent: 'player-missing' }))[1], 'dropped');
+  assert.equal(verdicts(quietSession({ felt: false, playFields: { engineRunning: false } }))[1], 'dropped');
 });
 
 test('a haptic that stopped vibrating half way through is partial', () => {

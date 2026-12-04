@@ -138,12 +138,7 @@ public extension HapticEngineWrapper {
   func playPlayer(id: Int, pattern: CHHapticPattern? = nil) {
     assertMainThread()
     bootstrapAppLifecycleTrackingIfNeeded()
-    guard canPlayHaptics() else {
-      SensorCapture.shared?.mark("player-skipped", [
-        "player": id, "enabled": isHapticsEnabled, "appActive": isAppActive(), "supported": isHapticsSupported()
-      ])
-      return
-    }
+    guard canPlayHaptics() else { return }
 
     if let player = playerRegistry[id] {
       startPlayer(player, errorPrefix: "Error starting player")
@@ -153,10 +148,7 @@ public extension HapticEngineWrapper {
     guard let pattern else { return }
 
     startEngine()
-    guard let player = buildPatternPlayer(pattern: pattern) else {
-      SensorCapture.shared?.mark("player-missing", ["player": id, "engineRunning": initialized])
-      return
-    }
+    guard let player = buildPatternPlayer(pattern: pattern) else { return }
 
     registerRecreatedPlayer(player, for: id)
     startPlayer(player, errorPrefix: "Error starting recreated player")
@@ -493,7 +485,6 @@ private extension HapticEngineWrapper {
       try player.start(atTime: 0)
     } catch {
       print("\(errorPrefix): \(error.localizedDescription)")
-      SensorCapture.shared?.mark("player-start-failed", ["error": error.localizedDescription])
     }
   }
 

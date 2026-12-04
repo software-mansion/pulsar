@@ -5,14 +5,13 @@ import android.os.VibrationEffect
 import android.util.Log
 import com.swmansion.pulsar.audio.AudioHapticPlayer
 import com.swmansion.pulsar.audio.AudioSimulator
-import com.swmansion.pulsar.diagnostics.SensorCapture
 import com.swmansion.pulsar.haptics.HapticEngineWrapper
 import com.swmansion.pulsar.haptics.VendorHapticsPatternEncoder
 import com.swmansion.pulsar.types.PatternData
 import com.swmansion.pulsar.types.PatternSeek
 import com.swmansion.pulsar.types.SoundData
 
-class PatternComposer(
+open class PatternComposer(
     private val engine: HapticEngineWrapper,
     private val audioSimulator: AudioSimulator
 ) {
@@ -32,15 +31,12 @@ class PatternComposer(
     internal var soundPlayer: AudioHapticPlayer? = null
         private set
     private var useCoupledHaptics = false
-    private var capturedPattern: PatternData? = null
-    var captureLabel: String? = null
 
     /** [fromMs] starts the pattern that far into its own timeline. */
     @JvmOverloads
-    fun parsePattern(hapticsData: PatternData, fromMs: Long = 0L) {
+    open fun parsePattern(hapticsData: PatternData, fromMs: Long = 0L) {
         releaseSound()
         val seekedPattern = PatternSeek.patternFrom(hapticsData, fromMs)
-        capturedPattern = seekedPattern
         vendorHapticsPattern = if (engine.usesVendorHaptics()) VendorHapticsPatternEncoder.encode(seekedPattern) else null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             vibrationEffect = try {
@@ -79,8 +75,7 @@ class PatternComposer(
         ).also { it.load() }
     }
 
-    fun play() {
-        SensorCapture.mark("play") { captureFields() }
+    open fun play() {
         val player = soundPlayer
         if (player != null) {
             player.play()
@@ -97,8 +92,7 @@ class PatternComposer(
         engine.playPattern(vendorHapticsPattern, vibrationEffect)
     }
 
-    fun playAudioOnly() {
-        SensorCapture.mark("play-audio-only") { captureFields() }
+    open fun playAudioOnly() {
         val player = soundPlayer
         if (player != null) {
             player.play()
@@ -107,11 +101,7 @@ class PatternComposer(
         }
     }
 
-    private fun captureFields() =
-        mapOf("label" to (captureLabel ?: ""), "pattern" to capturedPattern?.let { SensorCapture.encode(it) })
-
-    fun stop() {
-        SensorCapture.mark("stop") { mapOf("label" to (captureLabel ?: "")) }
+    open fun stop() {
         soundPlayer?.stop()
         audioSimulator.stop()
         engine.stop()

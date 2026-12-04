@@ -1,6 +1,5 @@
 package com.swmansion.pulsar.composers
 
-import com.swmansion.pulsar.diagnostics.SensorCapture
 import com.swmansion.pulsar.haptics.HapticEngineWrapper
 import com.swmansion.pulsar.types.CompatibilityMode
 import com.swmansion.pulsar.types.RealtimeComposable
@@ -20,17 +19,14 @@ class RealtimeComposer(
     }
 
     override fun set(amplitude: Float, frequency: Float) {
-        SensorCapture.mark("realtime-set") { mapOf("amplitude" to amplitude, "frequency" to frequency) }
         delegate.set(amplitude, frequency)
     }
 
     override fun playDiscrete(amplitude: Float, frequency: Float) {
-        SensorCapture.mark("realtime-discrete") { mapOf("amplitude" to amplitude, "frequency" to frequency) }
         delegate.playDiscrete(amplitude, frequency)
     }
 
     override fun stop() {
-        SensorCapture.mark("realtime-stop")
         delegate.stop()
     }
 

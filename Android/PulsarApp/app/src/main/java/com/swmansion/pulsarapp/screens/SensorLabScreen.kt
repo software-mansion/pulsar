@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.swmansion.pulsar.Pulsar
 import com.swmansion.pulsar.diagnostics.SensorCapture
-import com.swmansion.pulsar.types.Preset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -102,7 +101,7 @@ class SensorLab(
             val preset = library.getByName(name)
             preset?.play()
             pause(duration * 0.4)
-            stopPlayer(preset)
+            pulsar.getPatternComposer().stop()
             pause(2.5)
         }
         for ((name, duration) in interrupted) {
@@ -121,12 +120,6 @@ class SensorLab(
             SensorCapture.note("control-silent")
             pause(2.0)
         }
-    }
-
-    private fun stopPlayer(preset: Preset?) {
-        val stopper = pulsar.getPatternComposer()
-        stopper.captureLabel = preset?.let { it::class.java.simpleName }
-        stopper.stop()
     }
 
     suspend fun sweep() {

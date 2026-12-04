@@ -9,7 +9,6 @@ import android.os.Vibrator
 import android.os.vibrator.VibratorFrequencyProfile
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.swmansion.pulsar.diagnostics.SensorCapture
 import com.swmansion.pulsar.types.CompatibilityMode
 
 class HapticEngineWrapper internal constructor(
@@ -57,19 +56,12 @@ class HapticEngineWrapper internal constructor(
     /** Plays [vendorPatternJson] on the OS vendor engine, or [fallback] when there is none or it fails. */
     internal fun playPattern(vendorPatternJson: String?, fallback: VibrationEffect?) {
         if (!canVibrate()) {
-            SensorCapture.mark("player-skipped") {
-                mapOf("enabled" to isHapticsEnabled, "permission" to hasVibrationPermission)
-            }
             return
         }
         if (vendorPatternJson != null && vendorHaptics?.play(vendorPatternJson) == true) {
             return
         }
-        if (fallback == null) {
-            SensorCapture.mark("player-missing")
-            return
-        }
-        vibrateUnchecked(fallback)
+        fallback?.let { vibrateUnchecked(it) }
     }
 
     private fun vibrateUnchecked(vibrationEffect: VibrationEffect) {
@@ -78,7 +70,6 @@ class HapticEngineWrapper internal constructor(
                 vibrationService.vibrate(vibrationEffect)
             } catch (securityException: SecurityException) {
                 Log.w(TAG, "Skipping vibration because the app cannot use the vibrator", securityException)
-                SensorCapture.mark("player-start-failed") { mapOf("error" to securityException.message) }
             }
         } else {
             Log.w(TAG, "Incompatible Android version. Minimal supported version is Android API 26")
@@ -90,7 +81,7 @@ class HapticEngineWrapper internal constructor(
             getRealCompatibilityMode() == CompatibilityMode.LIMITED_SUPPORT &&
             vendorHaptics != null
 
-    private fun canVibrate(): Boolean {
+    internal fun canVibrate(): Boolean {
         if (!isHapticsEnabled) {
             return false
         }
