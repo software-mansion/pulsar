@@ -29,11 +29,10 @@ const HOSTS: Record<PulsarEnv, PulsarHosts> = {
     socket: 'ws://localhost:8080',
     studio: 'http://localhost:5182',
   },
-  // PLACEHOLDER: no staging tier exists yet — fill in when provisioned.
   staging: {
-    api: 'https://pulsar-server-staging.swmansion.com',
-    socket: 'wss://pulsar-server-staging.swmansion.com',
-    studio: 'https://pulsar-staging.swmansion.com/studio',
+    api: 'https://pulsar-server.swmtest.xyz',
+    socket: 'wss://pulsar-server.swmtest.xyz',
+    studio: 'https://pulsar.swmtest.xyz/studio',
   },
   production: {
     api: 'https://pulsar-server.swmansion.com',
